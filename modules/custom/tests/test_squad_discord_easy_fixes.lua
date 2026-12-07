@@ -114,6 +114,8 @@ do
             local c = { vars = { SQUAD_ID = squad and 7 or 0 } }
             function c:isPC() return not trust end
             function c:isTrust() return trust end
+            -- (unified gambits) the server's shared test: a squad mate here (a trust with a squad id)
+            function c:playsBySquadRules() return trust and squad end
             function c:hasStatusEffect() return false end
             function c:getLocalVar(k) return self.vars[k] or 0 end
             function c:getMod() return 0 end

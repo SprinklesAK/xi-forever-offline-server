@@ -42,10 +42,7 @@ xi.combat.abilityAoE.calculateTypeAndRadius = function(caster, ability)
         -- XI: Forever Offline (2026-11-29, Discord "COR Range setting issue"): a squad Corsair's rolls reach 20 yalms, as a squad
         -- Bard's songs do (magic_aoe.lua), so she reaches the party from where she stands. Must match gambits_container.cpp
         -- (kSquadSongReach). Player Corsairs and other trusts: unchanged. (2026-12-05) 26 yalms, as the songs.
-        if
-            caster:isTrust() and
-            caster:getLocalVar('SQUAD_ID') ~= 0
-        then
+        if caster:playsBySquadRules() then -- (a squad mate or an engine-run bot; never a player)
             rollRadius = math.max(rollRadius, 26)
         end
 

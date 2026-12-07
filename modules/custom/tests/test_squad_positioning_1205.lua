@@ -36,7 +36,7 @@ local function squadRange(r) return r >= 15 and math.max(r, 20) + 6 or r end
 check(squadRange(20) == 26, 'D1: normal magic 20 -> 26')
 check(squadRange(16) == 26, 'D1: Foe Requiem, Horde Lullaby, ninjutsu 16 -> 26')
 check(squadRange(12) == 12 and squadRange(5) == 5 and squadRange(3) == 3, 'D1: Blue magic keeps 3-12')
-check(has(magicSt, 'gambits::reach::SquadSpellRange(m_PSpell->getRange())') and has(magicSt, 'GetLocalVar("SQUAD_ID") != 0'),
+check(has(magicSt, 'gambits::reach::SquadSpellRange(m_PSpell->getRange())') and has(magicSt, 'battleutils::PlaysBySquadRules(m_PEntity)'),
     'D1: the cast check uses the squad range for a squad mate only')
 check(has(reachH, 'const float castable = SquadSpellRange(spell->range)'), 'D1: the rules count members out to the same range')
 check(has(trustC, 'ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange())'), 'D1: a chat request walks no further than the squad range')
@@ -44,7 +44,7 @@ check(has(trustC, 'ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange())
 -- D2 ------------------------------------------------------------------------------------------------------------------
 check(has(reachH, 'constexpr float SquadAreaRadius    = 20.0f;') and has(reachH, 'constexpr float SquadSongReach     = 26.0f;'), 'D2: 20 and 26')
 check(has(reachH, '(validTargets & TargetSelf) != 0 && (validTargets & TargetEnemy) == 0'), 'D2: only spells around oneself, never on an enemy')
-check(has(battle, 'aoeType == SPELLAOE_RADIAL && PActionTarget == this && objtype == TYPE_TRUST && GetLocalVar("SQUAD_ID") != 0'),
+check(has(battle, 'aoeType == SPELLAOE_RADIAL && PActionTarget == this && battleutils::PlaysBySquadRules(this)'),
     'D2: the cast covers the widened area, around the squad caster only')
 check(has(gambC, 'constexpr float kSquadSongReach = gambits::reach::SquadSongReach;') and has(gambC, 'gambits::reach::SquadAreaSpellRadius(squadMate'),
     'D2: the rules use the same radius')
@@ -92,7 +92,7 @@ do
         local function caster(trust, squadMate)
             return { isPC = function() return not trust end, isTrust = function() return trust end, hasStatusEffect = function() return false end,
                      getLocalVar = function() return squadMate and 1 or 0 end, getMod = function() return 0 end, hasTrait = function() return false end,
-                     delStatusEffect = function() end }
+                     delStatusEffect = function() end, playsBySquadRules = function() return trust and squadMate end }
         end
         local song = { getAoE = function() return 5 end, getRadius = function() return 10 end, getSpellFamily = function() return 0 end,
                        getSpellGroup = function() return 5 end, getID = function() return 394 end }

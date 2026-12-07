@@ -126,7 +126,8 @@ xi.bots.thiefTurn = function(bot, target, leader)
 
     local id   = bot:getID()
     local tank = target:getTarget()
-    local free = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1
+    -- (the server's own test, battleutils::IsSquadPositionFree: the setting, and the bot plays by the squad's rules)
+    local free = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1 and bot:playsBySquadRules()
 
     -- (2026-12-06, parity audit gap 2) a Rule Set that uses Sneak / Trick Attack: the squad's managed thief (squad_jobs.lua
     -- J.thiefManaged, as for a squad mate thief): the engine asks for the ability, this moves the bot and says when it stands

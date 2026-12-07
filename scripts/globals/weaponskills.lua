@@ -675,7 +675,7 @@ xi.weaponskills.doPhysicalWeaponskill = function(attacker, target, wsID, wsParam
     calcParams.mustMiss                = target:hasStatusEffect(xi.effect.PERFECT_DODGE) or (target:hasStatusEffect(xi.effect.ALL_MISS) and not wsParams.hitsHigh)
     -- (XI: Forever Offline) a squad mate's Sneak Attack works from any side (main.SQUAD_POSITION_FREE_ABILITIES, as in
     -- battleutils::IsBehindForSneakAttack for melee swings)
-    local squadPositionFree            = attacker:isSquadMate() and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES == 1 -- (an ordinary trust or a player: false)
+    local squadPositionFree            = attacker:playsBySquadRules() and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES == 1 -- (a squad mate or an engine-run bot; an ordinary trust or a player: false)
     calcParams.sneakApplicable         = attacker:hasStatusEffect(xi.effect.SNEAK_ATTACK) and (attacker:isBehind(target) or squadPositionFree or attacker:hasStatusEffect(xi.effect.HIDE) or target:hasStatusEffect(xi.effect.DOUBT))
     calcParams.taChar                  = taChar
     calcParams.trickApplicable         = calcParams.taChar ~= nil

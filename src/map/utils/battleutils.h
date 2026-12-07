@@ -195,6 +195,9 @@ auto        getAvailableTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PM
 // XI: Forever Offline: Sneak Attack, Trick Attack and Cover by a squad mate do not depend on where it stands
 // (main.SQUAD_POSITION_FREE_ABILITIES; utils/squad_position_free.h)
 auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool;
+// XI: Forever Offline (unified gambits): plays by the squad's rules (reach, area, role songs and rolls, position-free
+// abilities): a squad mate, or a bot character the gambit engine runs. Never a real player (also not with !gambits on).
+auto PlaysBySquadRules(const CBattleEntity* PEntity) -> bool;
 auto IsBehindForSneakAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool;
 
 auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> bool;

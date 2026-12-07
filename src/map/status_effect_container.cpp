@@ -1834,7 +1834,7 @@ void CStatusEffectContainer::HandleAura(CStatusEffect* PStatusEffect)
     // XI: Forever Offline (2026-12-05, squad positioning investigation D7) a squad Geomancer's own Indi aura for the party reaches
     // gambits::reach::SquadAreaRadius (20 yalms) like the squad's other area spells, so she covers the fighters from her Range spot.
     // An aura on enemies keeps its 6 yalms (it must not reach monsters out of the fight); players, luopans and other trusts unchanged.
-    const bool  squadIndi  = m_POwner->objtype == TYPE_TRUST && m_POwner->GetLocalVar("SQUAD_ID") != 0;
+    const bool  squadIndi  = battleutils::PlaysBySquadRules(m_POwner); // (a squad mate or an engine-run bot)
     const float allyRange  = squadIndi ? std::max(aura_range, gambits::reach::SquadAreaRadius) : aura_range;
 
     if (auto* PChar = dynamic_cast<CCharEntity*>(PEntity))

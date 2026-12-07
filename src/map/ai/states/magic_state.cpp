@@ -437,7 +437,7 @@ auto CMagicState::CanCastSpell(CBattleEntity* PTarget, bool isEndOfCast) -> bool
         // (2026-12-05, Discord Art-Machine; the owner) a squad mate's spells reach further than a player's (gambits_reach.h
         // SquadSpellRange: 20 + 6 for normal magic, enemy songs and ninjutsu; Blue magic's short spells keep their range), so a
         // mate at Range far still reaches the monster and a tank on its far side
-        const bool squadCaster = m_PEntity->objtype == TYPE_TRUST && m_PEntity->GetLocalVar("SQUAD_ID") != 0;
+        const bool squadCaster = battleutils::PlaysBySquadRules(m_PEntity); // (a squad mate or an engine-run bot)
         float      spellRange  = (squadCaster ? gambits::reach::SquadSpellRange(m_PSpell->getRange()) : m_PSpell->getRange()) +
                            PTarget->modelHitboxSize + m_PEntity->modelHitboxSize;
 

@@ -17072,6 +17072,19 @@ auto CLuaBaseEntity::getGambitsEnabled() -> bool
 }
 
 /************************************************************************
+ *  Function: playsBySquadRules()
+ *  Purpose : XI: Forever Offline (unified gambits): true for a squad mate or a bot character the gambit engine runs: the
+ *            squad's reach, area, role songs and rolls and position-free abilities apply (battleutils::PlaysBySquadRules).
+ *            Never true for a real player.
+ *  Example : if caster:playsBySquadRules() then ... end
+ ************************************************************************/
+
+auto CLuaBaseEntity::playsBySquadRules() -> bool
+{
+    return battleutils::PlaysBySquadRules(dynamic_cast<CBattleEntity*>(m_PBaseEntity));
+}
+
+/************************************************************************
  *  Function: despawnPet()
  *  Purpose : Despawns a Pet Entity
  *  Example : target:despawnPet()
@@ -22076,6 +22089,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("setTrustTPSkillSettings", CLuaBaseEntity::setTrustTPSkillSettings);
     SOL_REGISTER("setGambitsEnabled", CLuaBaseEntity::setGambitsEnabled);
     SOL_REGISTER("getGambitsEnabled", CLuaBaseEntity::getGambitsEnabled);
+    SOL_REGISTER("playsBySquadRules", CLuaBaseEntity::playsBySquadRules);
 
     // Mob Entity-Specific
     SOL_REGISTER("setMobLevel", CLuaBaseEntity::setMobLevel);

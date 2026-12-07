@@ -296,7 +296,7 @@ constexpr float kSquadSongReach = gambits::reach::SquadSongReach;
 
 auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> float
 {
-    const bool squadMate = PCaster->objtype == TYPE_TRUST && PCaster->GetLocalVar("SQUAD_ID") != 0;
+    const bool squadMate = battleutils::PlaysBySquadRules(PCaster); // (a squad mate or an engine-run bot)
     return gambits::reach::SquadAreaSpellRadius(squadMate, PSpell->getAOE() == SPELLAOE_RADIAL, PSpell->getSpellGroup() == SPELLGROUP_SONG,
                                                 PSpell->getAOE() == SPELLAOE_PIANISSIMO, static_cast<uint16_t>(PSpell->getValidTarget()),
                                                 PSpell->getRadius());
@@ -307,7 +307,7 @@ auto SquadSongRadius(const CBattleEntity* PCaster, const CSpell* PSpell) -> floa
 auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> float
 {
     const auto radius = static_cast<float>(PAbility->getRadius());
-    if (PCaster->objtype != TYPE_TRUST || PCaster->GetLocalVar("SQUAD_ID") == 0)
+    if (!battleutils::PlaysBySquadRules(PCaster)) // (a squad mate or an engine-run bot)
     {
         return radius;
     }

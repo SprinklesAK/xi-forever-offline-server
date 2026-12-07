@@ -2089,6 +2089,17 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
             PAI->TargetFind->reset();
             PAI->TargetFind->findWithinArea(this, AOE_RADIUS::ATTACKER, aoeRadius, findFlags, PAbility->getValidTarget());
 
+            // XI: Forever Offline (unified gambits) an engine-run bot Corsair's rolls for party roles reach only those roles, as a
+            // squad mate's (CBattleEntity::OnAbility, squad_jobs.lua xi.squad.rollRecipient); it always keeps its own roll
+            if (PAbility->getJob() == xi::Job::COR && GetLocalVar("SQUAD_ROLL_ROLES") != 0 && battleutils::PlaysBySquadRules(this))
+            {
+                std::erase_if(PAI->TargetFind->m_targets, [&](CBattleEntity* PRollTarget)
+                              {
+                                  return PRollTarget != this &&
+                                         !luautils::callGlobal<bool>("xi.squad.rollRecipient", this, PRollTarget, static_cast<uint16>(PAbility->getID()));
+                              });
+            }
+
             auto prevMsg = xi::MsgBasic::None;
             for (auto&& PTargetFound : PAI->TargetFind->m_targets)
             {

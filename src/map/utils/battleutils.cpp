@@ -42,6 +42,7 @@
 #include "ai/ai_container.h"
 #include "ai/controllers/pet_controller.h"
 #include "ai/controllers/player_charm_controller.h"
+#include "ai/helpers/gambits_host.h" // (gambits::ContainerOf: a character the gambit engine runs)
 #include "ai/states/magic_state.h"
 #include "attack.h"
 #include "attackutils.h"
@@ -3834,9 +3835,27 @@ inline auto areInLine(uint8 firstEntityWorldAngle, CBattleEntity* anchorEntity, 
  *                                                                       *
  ************************************************************************/
 
+auto PlaysBySquadRules(const CBattleEntity* PEntity) -> bool
+{
+    // bot accounts start at 21000000 (modules/custom/cpp/bots.cpp BotAccBase); real players' accounts are below it
+    constexpr uint32 botAccountBase = 21000000;
+    if (PEntity == nullptr)
+    {
+        return false;
+    }
+
+    if (PEntity->isSquadMate())
+    {
+        return true;
+    }
+
+    const auto* PChar = dynamic_cast<const CCharEntity*>(PEntity);
+    return PChar != nullptr && PChar->accid >= botAccountBase && gambits::ContainerOf(const_cast<CBattleEntity*>(PEntity)) != nullptr;
+}
+
 auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool
 {
-    return PEntity != nullptr && PEntity->isSquadMate() && settings::get<uint8>("main.SQUAD_POSITION_FREE_ABILITIES") == 1;
+    return PlaysBySquadRules(PEntity) && settings::get<uint8>("main.SQUAD_POSITION_FREE_ABILITIES") == 1;
 }
 
 auto IsBehindForSneakAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool
@@ -3850,7 +3869,13 @@ namespace
     // the master's party and its trusts, wherever they stand.
     auto squadTrickAttackChar(CBattleEntity* taUser, CBattleEntity* PMob) -> CBattleEntity*
     {
+        // (a squad mate's party is its master's; a bot character's is its own)
         auto* PMaster = dynamic_cast<CCharEntity*>(taUser->PMaster);
+        if (PMaster == nullptr)
+        {
+            PMaster = dynamic_cast<CCharEntity*>(taUser);
+        }
+
         if (PMaster == nullptr || PMob == nullptr)
         {
             return nullptr;

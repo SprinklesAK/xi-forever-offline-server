@@ -151,8 +151,7 @@ xi.combat.magicAoE.calculateTypeAndRadius = function(caster, spell)
         -- its far side (gambits_reach.h SquadSongReach)
         if
             baseType == xi.magic.aoe.PIANISSIMO and
-            caster:isTrust() and
-            caster:getLocalVar('SQUAD_ID') ~= 0
+            caster:playsBySquadRules() -- (a squad mate or an engine-run bot; never a player)
         then
             songRadius = math.max(songRadius, 26)
         end

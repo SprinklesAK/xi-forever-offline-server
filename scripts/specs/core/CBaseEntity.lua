@@ -422,6 +422,11 @@ end
 
 ---@nodiscard
 ---@return boolean
+function CBaseEntity:playsBySquadRules()
+end
+
+---@nodiscard
+---@return boolean
 function CBaseEntity:isAlly()
 end
 

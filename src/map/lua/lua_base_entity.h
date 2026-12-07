@@ -831,6 +831,7 @@ public:
     void setTrustTPSkillSettings(uint16 trigger, uint16 select, const sol::object& value);
     void setGambitsEnabled(bool enabled, const sol::object& leader); // XI: Forever Offline (unified gambits)
     auto getGambitsEnabled() -> bool;
+    auto playsBySquadRules() -> bool;
 
     auto hasPet() -> bool;
     auto hasJugPet() -> bool;

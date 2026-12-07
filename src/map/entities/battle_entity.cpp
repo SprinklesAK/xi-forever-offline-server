@@ -2481,7 +2481,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     // XI: Forever Offline (2026-12-05, Discord Art-Machine; the owner: widen the squad's ranges) a squad mate's spell that spreads
     // around itself (Protectra, Shellra, the Bar spells, Cura, Esuna ...) covers SquadAreaRadius (20 yalms) instead of 10, so a mate
     // at Range far covers the party at the monster and no longer walks up to it first (gambits_reach.h SquadAreaSpellRadius)
-    if (aoeType == SPELLAOE_RADIAL && PActionTarget == this && objtype == TYPE_TRUST && GetLocalVar("SQUAD_ID") != 0)
+    if (aoeType == SPELLAOE_RADIAL && PActionTarget == this && battleutils::PlaysBySquadRules(this)) // (also an engine-run bot)
     {
         aoeRadius = gambits::reach::SquadAreaSpellRadius(true, true, PSpell->getSpellGroup() == SPELLGROUP_SONG, false,
                                                          static_cast<uint16_t>(PSpell->getValidTarget()), aoeRadius);
@@ -2525,7 +2525,11 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     // SQUAD_SONG_ROLES on it) gives each song only to the members of the roles its rules name for that song. The song is
     // cast, costs and lasts as always; only who of the party around the Bard receives it changes. The Bard keeps a song
     // that reaches nobody else (an empty song would be no action at all). Player Bards and other trusts never get here.
-    if (objtype == TYPE_TRUST && PSpell->getSpellGroup() == SPELLGROUP_SONG && aoeType == SPELLAOE_RADIAL && GetLocalVar("SQUAD_SONG_ROLES") != 0)
+    // (unified gambits) an engine-run bot Bard too, with the same roles from its Rule Set (battleutils::PlaysBySquadRules)
+    const bool botSongRoles = objtype == TYPE_PC && PSpell->getSpellGroup() == SPELLGROUP_SONG && aoeType == SPELLAOE_RADIAL &&
+                              GetLocalVar("SQUAD_SONG_ROLES") != 0 && battleutils::PlaysBySquadRules(this);
+    if ((objtype == TYPE_TRUST && PSpell->getSpellGroup() == SPELLGROUP_SONG && aoeType == SPELLAOE_RADIAL && GetLocalVar("SQUAD_SONG_ROLES") != 0) ||
+        botSongRoles)
     {
         auto& songTargets = PAI->TargetFind->m_targets;
         std::erase_if(songTargets, [&](CBattleEntity* PSongTarget)
