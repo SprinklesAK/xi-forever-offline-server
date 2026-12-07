@@ -1647,7 +1647,10 @@ think = function(bot, token)
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates
             local idleRest = leader:getCharVar('SQUAD_IDLEREST_OFF') ~= 1
-            local wantRest = not camp and (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
+            -- (2026-12-07 request matrix) not while it works on a party chat request: each cast took MP, it sat down for it,
+            -- and the next cast of the request was refused while it stood up again
+            local onRequest = (st.requestUntil or 0) > os.time()
+            local wantRest = not camp and not onRequest and (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < 10
             if wantRest and not st.resting then
                 st.resting = true
@@ -1680,7 +1683,7 @@ think = function(bot, token)
                     local restOn = not (xi.squad and xi.squad.campRestOn) or xi.squad.campRestOn(leader)
                     local low = bot:getHPP() < 80 or (bot:getMaxMP() > 0 and bot:getMPP() < 75)
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
-                    if restOn and (leaderRests or (low and not full)) and not st.resting then
+                    if restOn and (leaderRests or (low and not full)) and not st.resting and (st.requestUntil or 0) <= os.time() then
                         st.resting = true
                         BotStop(id)
                         BotHeal(id, true)
@@ -3092,10 +3095,8 @@ local function requestCanCast(bot, spellId)
         return false, 'mp'
     end
 
-    if bot:hasRecast(xi.recast.MAGIC, spellId) then
-        return false, 'recast'
-    end
-
+    -- (2026-12-07 request matrix: "shellra" right after "protectra" got no answer at all) a recast is waited out by the
+    -- request runner, so it no longer makes the bot unable to answer
     return true
 end
 
@@ -3128,10 +3129,46 @@ end
 -- one member at a time: the bot walks into reach of a member that is too far (its follow formation waits meanwhile,
 -- st.requestUntil), stands still, casts, and tries again when the cast did not start (it was still moving or busy); a
 -- member it cannot reach is reported, never dropped without a word.
+
+-- one request at a time per bot (2026-12-07 matrix: "protect all" then "shell all" right away interleaved, and each cut the
+-- other's casts short): a request asked while the bot works on another waits in line; a line that never finished (the bot
+-- zoned, died) is dropped after 3 minutes
+local function requestBegin(casterId, start)
+    local st = state[casterId]
+    if st == nil then
+        return
+    end
+
+    if st.requestBusy and os.time() - st.requestBusy < 180 then
+        st.requestNext = st.requestNext or {}
+        st.requestNext[#st.requestNext + 1] = start
+        requestLog('bot %d is busy with a request: this one waits (%d in line)', casterId, #st.requestNext)
+        return
+    end
+
+    st.requestBusy, st.requestNext = os.time(), st.requestNext or {}
+    start()
+end
+
+local function requestEnd(casterId)
+    local st = state[casterId]
+    if st == nil then
+        return
+    end
+
+    st.requestBusy = nil
+    local nextOne = st.requestNext and table.remove(st.requestNext, 1)
+    if nextOne then
+        st.requestBusy = os.time()
+        nextOne()
+    end
+end
+
 local REQUEST_REACH = 18
 -- the buff a spell family leaves, to see that a cast really landed (spell.h SPELLFAMILY_*; there is no Lua enum for
 -- spell families): a cast cut short (the bot was moved, the target ran off) is tried again
-local REQUEST_FAMILY_EFFECT = { [10] = 'PROTECT', [11] = 'SHELL', [13] = 'HASTE', [28] = 'REGEN', [29] = 'REFRESH' }
+local REQUEST_FAMILY_EFFECT = { [10] = 'PROTECT', [11] = 'SHELL', [13] = 'HASTE', [28] = 'REGEN', [29] = 'REFRESH', [39] = 'PROTECT',
+    [40] = 'SHELL' }
 
 -- run = { casterId, playerId, spellId, spellName, queue = { member ids }, index, tries, check = the member to verify }
 local function requestRun(run)
@@ -3139,6 +3176,7 @@ local function requestRun(run)
     local st = caster and state[run.casterId]
     if caster == nil or st == nil or not caster:isAlive() then
         requestLog('%s: the caster is gone, %d member(s) left without it', run.spellName, #run.queue - run.index + 1)
+        requestEnd(run.casterId)
         return
     end
 
@@ -3150,9 +3188,30 @@ local function requestRun(run)
     end
 
     if run.index > #run.queue then
+        -- a second pass for every member here still without the buff: one that came back from another area or was out of
+        -- reach meanwhile (the matrix: a member back from another area was never covered)
+        if run.effect ~= nil and not run.rescanned then
+            run.rescanned = true
+            local again, names = {}, {}
+            for _, m in pairs(caster:getPartyWithTrusts() or {}) do
+                if m:isAlive() and m:getZoneID() == caster:getZoneID() and not m:hasStatusEffect(run.effect) then
+                    again[#again + 1] = m:getID()
+                    names[#names + 1] = m:getName()
+                end
+            end
+
+            if #again > 0 then
+                requestLog('%s by %s: a second pass for %s', run.spellName, caster:getName(), table.concat(names, ', '))
+                run.queue = again
+                stepTo(200, 1, 0)
+                return
+            end
+        end
+
         st.requestUntil = nil
         caster:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
         requestLog('%s by %s: done', run.spellName, caster:getName())
+        requestEnd(run.casterId)
         return
     end
 
@@ -3170,6 +3229,8 @@ local function requestRun(run)
     if st.resting or caster:getAnimation() == xi.animation.HEALING then
         st.resting = nil
         BotHeal(run.casterId, false)
+        stepTo(1500, run.index, run.tries) -- (standing up takes a moment: a cast sent at once is refused)
+        return
     end
 
     if xi.bots.isCasting(caster) or caster:hasRecast(xi.recast.MAGIC, run.spellId) then
@@ -3207,6 +3268,17 @@ local function requestRun(run)
         return
     end
 
+    -- (a cast the server refuses for MP still "starts" here and never lands: the bot says so and stops)
+    local okS, spell = pcall(GetSpell, run.spellId)
+    if okS and spell and caster:getMP() < spell:getMPCost() then
+        requestLog('%s by %s: out of MP (%d), %d member(s) left', run.spellName, caster:getName(), caster:getMP(), #run.queue - run.index + 1)
+        chat(caster, 4, 'out of mp, sorry')
+        st.requestUntil = nil
+        caster:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+        requestEnd(run.casterId)
+        return
+    end
+
     BotStop(run.casterId)
     local started = BotCast(run.casterId, run.spellId, m)
     requestLog('%s by %s on %s (%.0f yalms): %s', run.spellName, caster:getName(), m:getName(), d, started and 'cast' or 'not started')
@@ -3218,17 +3290,22 @@ end
 -- spell that spreads from its caster: out of a fight the party gathers on you (SQUAD_GATHER, as squad mates close up for
 -- such a spell) and the bot walks up to you; it casts once everyone it can see is inside the area, or after 8 s. In a fight
 -- it casts from where it stands (as squad mates since the 2026-12-06 positioning change).
-local function requestArea(casterId, playerId, spellId, spellName, started)
+local function requestArea(casterId, playerId, spellId, spellName, started, attempt)
     local caster = GetPlayerByID(casterId)
     local player = GetPlayerByID(playerId)
     local st = caster and state[casterId]
     if caster == nil or player == nil or st == nil or not caster:isAlive() then
+        requestEnd(casterId)
         return
     end
 
     if st.resting or caster:getAnimation() == xi.animation.HEALING then
         st.resting = nil
         BotHeal(casterId, false)
+        caster:timer(1500, function()
+            requestArea(casterId, playerId, spellId, spellName, started, attempt)
+        end)
+        return
     end
 
     local okS, spell = pcall(GetSpell, spellId)
@@ -3257,16 +3334,51 @@ local function requestArea(casterId, playerId, spellId, spellName, started)
         end
 
         caster:timer(1000, function()
-            requestArea(casterId, playerId, spellId, spellName, started)
+            requestArea(casterId, playerId, spellId, spellName, started, attempt)
         end)
         return
     end
 
+    -- (a cast or the spell's recast still running: waited out; "shellra" right after "protectra" was sent into its recast)
+    if xi.bots.isCasting(caster) or caster:hasRecast(xi.recast.MAGIC, spellId) then
+        player:setLocalVar('SQUAD_GATHER', os.time() + 3)
+        st.requestUntil = os.time() + 3
+        caster:timer(500, function()
+            requestArea(casterId, playerId, spellId, spellName, started, attempt)
+        end)
+        return
+    end
+
+    -- (everyone holds the spot through the cast: the matrix's far member walked back out while it was cast)
+    st.requestUntil = os.time() + 4
+    if not fighting then
+        player:setLocalVar('SQUAD_GATHER', os.time() + 4)
+    end
+
     BotStop(casterId)
     local ok = BotCast(casterId, spellId, caster)
-    st.requestUntil = nil
     requestLog('%s by %s on itself%s after %d s: %s; outside the area: %s', spellName, caster:getName(), fighting and ' (in a fight)' or '',
         waited, ok and 'cast' or 'not started', #outside > 0 and table.concat(outside, ', ') or 'nobody')
+    -- (in a fight it casts where it stands, as a player would, and says who it could not reach)
+    if fighting and #outside > 0 then
+        chat(caster, 4, string.format('%s here, out of reach: %s', spellName, table.concat(outside, ', ')))
+    end
+    local effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil
+    caster:timer(3500, function(b)
+        -- (it landed on the caster at least, or it is tried again, twice at most)
+        if effect ~= nil and not b:hasStatusEffect(effect) and (attempt or 0) < 2 then
+            requestLog('%s by %s did not land: again', spellName, b:getName())
+            requestArea(casterId, playerId, spellId, spellName, os.time(), (attempt or 0) + 1)
+            return
+        end
+
+        local cst = state[casterId]
+        if cst then
+            cst.requestUntil = nil
+        end
+
+        requestEnd(casterId)
+    end)
 end
 
 local function spellRequest(player, text)
@@ -3464,9 +3576,15 @@ local function spellRequest(player, text)
         caster:timer(math.random(700, 1500), function(b)
             chat(b, 4, string.format('sure, %s for everyone near me', spellName))
         end)
-        local casterId, playerId, now = caster:getID(), player:getID(), os.time()
-        caster:timer(1500, function()
-            requestArea(casterId, playerId, spellId, spellName, now)
+        local casterId, playerId = caster:getID(), player:getID()
+        requestBegin(casterId, function()
+            local c = GetPlayerByID(casterId)
+            local now = os.time()
+            if c then
+                c:timer(1500, function()
+                    requestArea(casterId, playerId, spellId, spellName, now)
+                end)
+            end
         end)
 
         return true
@@ -3497,19 +3615,34 @@ local function spellRequest(player, text)
         local okS, spell = pcall(GetSpell, spellId)
         local run = { casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
                       index = 1, tries = 0, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil }
-        caster:timer(1500, function()
-            requestRun(run)
+        requestBegin(run.casterId, function()
+            local c = GetPlayerByID(run.casterId)
+            if c then
+                c:timer(1500, function()
+                    requestRun(run)
+                end)
+            end
         end)
 
         return true
     end
 
-    claimForRequest(caster, spellId, { target }, 6)
+    -- (one target: the same runner, so it waits its turn behind another request, stands up and waits out the recast)
+    claimForRequest(caster, spellId, { target }, 20)
     requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
     caster:timer(math.random(700, 1500), function(b)
         chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
-        local ok = BotCast(b:getID(), spellId, target)
-        requestLog('%s by %s on %s: %s', spellName, b:getName(), target:getName(), ok and 'cast' or 'not started')
+    end)
+    local okS, spell = pcall(GetSpell, spellId)
+    local run = { casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
+                  index = 1, tries = 0, rescanned = true, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil }
+    requestBegin(run.casterId, function()
+        local c = GetPlayerByID(run.casterId)
+        if c then
+            c:timer(800, function()
+                requestRun(run)
+            end)
+        end
     end)
 
     return true
