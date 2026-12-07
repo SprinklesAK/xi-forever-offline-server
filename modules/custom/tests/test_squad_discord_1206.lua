@@ -305,13 +305,14 @@ end
 -- R17: "Best Enspell for its weakness" casts only in a fight and only when that element's Enspell is not on
 do
     local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
-    local fn = gc:match('auto EnspellForWeakness%(CTrustEntity%* POwner%) %-> Maybe<SpellID>\n{.-\n}\n') or ''
+    -- (unified gambits) the owner is a battle entity and the spell list comes from the engine's host
+    local fn = gc:match('auto EnspellForWeakness%(CBattleEntity%* POwner, CMobSpellContainer%* spells%) %-> Maybe<SpellID>\n{.-\n}\n') or ''
     check(fn ~= '', 'R17: EnspellForWeakness exists')
     check(has(fn, 'if (PEnemy == nullptr') and has(fn, 'return std::nullopt;'), 'R17: no enemy (between fights): no Enspell, no null read')
     check(has(fn, 'HasStatusEffect({ kEnspell[element], kEnspellII[element] })'), 'R17: that element\'s Enspell (I or II) on: nothing')
     check(has(fn, 'SpellID::Enfire_II') and has(fn, 'xi::StatusEffect::EnwaterIi'), 'R17: the II tier counts too')
     local _, direct = gc:gsub('EnSpellAgainstTargetWeakness%(', '')
-    local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner%)', '')
+    local _, viaHelper = gc:gsub('EnspellForWeakness%(POwner, Spells%(%)%)', '')
     check(direct == 1 and viaHelper == 2, 'R17: both places (choice and cast) go through the helper (' .. direct .. ', ' .. viaHelper .. ')')
     local msc = readAll(SERVER .. '/src/map/mob_spell_container.cpp')
     local en = msc:match('auto CMobSpellContainer::EnSpellAgainstTargetWeakness%(.-%-> Maybe<SpellID>\n{.-getMod') or ''

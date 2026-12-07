@@ -127,7 +127,9 @@ check(walk:find('range = 19,', 1, true) ~= nil, 'its settings stay (older tests 
 -- R2 / R3 / R7 / R9 / R10: the C++ side is there
 local gc = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
 check(gc:find('TpRuleReady(tick)', 1, true) ~= nil and gc:find('!tpRuleHold', 1, true) ~= nil, 'R3: a ready TP rule holds the weapon skill')
-check(cpp:find('squad::spelltarget::ForEnemyOnly', 1, true) ~= nil, 'R2: an enemy-only spell goes to the enemy')
+-- (unified gambits) the cast target moved unchanged from trust_controller.cpp into gambits_cast_policy.cpp
+local castPolicy = readAll(SERVER .. '/src/map/ai/helpers/gambits_cast_policy.cpp') or ''
+check(castPolicy:find('squad::spelltarget::ForEnemyOnly', 1, true) ~= nil, 'R2: an enemy-only spell goes to the enemy')
 check(cpp:find('addWithPet(PMaster);', 1, true) ~= nil, 'R9: the pets are party members for Fight on')
 check(cpp:find('sp::HoldsWhileHated(', 1, true) ~= nil, 'R10: a Behind mate holds still under hate')
 local te = readAll(SERVER .. '/src/map/entities/trust_entity.cpp')
