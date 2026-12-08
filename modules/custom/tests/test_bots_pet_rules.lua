@@ -37,7 +37,9 @@ xi.effect = { OVERLOAD = 299, FIRE_MANEUVER = 300, ICE_MANEUVER = 301, WIND_MANE
     THUNDER_MANEUVER = 304, WATER_MANEUVER = 305, LIGHT_MANEUVER = 306, DARK_MANEUVER = 307 }
 xi.petType = { AUTOMATON = 3 }
 xi.petName = { MK_IV = 1 }
-xi.item = { HARLEQUIN_FRAME = 1, HARLEQUIN_HEAD = 2, VALOREDGE_FRAME = 3, VALOREDGE_HEAD = 4 }
+xi.item = { HARLEQUIN_FRAME = 1, HARLEQUIN_HEAD = 2, VALOREDGE_FRAME = 3, VALOREDGE_HEAD = 4, ANIMATOR = 17859 }
+xi.slot = { RANGED = 2 }
+xi.inv = { INVENTORY = 0 }
 xi.automaton = { frame = { HARLEQUIN = 32, VALOREDGE = 33 }, head = { HARLEQUIN = 1, VALOREDGE = 2 } }
 local scrolls = false
 xi.bots = { scrollsOn = function()
@@ -156,7 +158,7 @@ local function bot(t)
     local b = { id = t.id or 1001, job = t.job, lvl = t.lvl or 50, vars = t.vars or {}, engine = t.engine or false, mp = t.mp or 500,
         maxMp = t.maxMp or 500, pet = t.pet, target = t.target, effects = t.effects or {}, recasts = {}, spawned = {}, attacked = {},
         retreats = 0, despawns = 0, spells = t.spells or {}, overload = t.overload or 0, charVars = { ['[Bot]Puppet'] = t.puppet or 0 },
-        attach = {} }
+        attach = {}, bag = {}, ranged = t.ranged or 0, subSkill = t.subSkill or 0 }
     function b:getID()
         return self.id
     end
@@ -265,6 +267,22 @@ local function bot(t)
     end
     function b:setAutomatonHead()
     end
+    function b:getWeaponSubSkillType()
+        return self.subSkill
+    end
+    function b:hasItem(id)
+        return self.bag[id] == true
+    end
+    function b:addItem(id)
+        self.bag[id] = true
+        return true
+    end
+    function b:equipItem(id, _, slot)
+        if self.bag[id] and slot == xi.slot.RANGED then
+            self.ranged = id
+            self.subSkill = 10
+        end
+    end
     function b:getMainJobLvl()
         return self.lvl
     end
@@ -346,6 +364,20 @@ b = bot({ job = xi.job.DRG, lvl = 30 })
 check(Pets.command(b, C.CALL) == true and b.spawned[1] == xi.petId.WYVERN, 'DRG Call: its wyvern')
 b = bot({ job = xi.job.PUP, lvl = 30 })
 check(Pets.command(b, C.CALL) == true and b.spawned[1] == xi.petId.AUTOMATON, 'PUP Call: its automaton')
+
+-- 3b. a Puppetmaster gets the job quest's Animator once and wears it (the game refuses maneuvers without one)
+b = bot({ job = xi.job.PUP, lvl = 30 })
+Pets.command(b, C.CALL)
+check(b.ranged == xi.item.ANIMATOR and b:getCharVar('[Bot]Animator') == 1, 'PUP Call: the Animator is given and worn')
+b = bot({ job = xi.job.PUP, lvl = 30 })
+b.charVars['[Bot]Animator'] = 1
+Pets.command(b, C.CALL)
+check(b.ranged == 0 and not b.bag[xi.item.ANIMATOR], 'PUP Call: a bot that had its Animator once gets no second one')
+b = bot({ job = xi.job.PUP, lvl = 30 })
+b.charVars['[Bot]Animator'] = 1
+b.bag[xi.item.ANIMATOR] = true
+Pets.command(b, C.CALL)
+check(b.ranged == xi.item.ANIMATOR, 'PUP Call: its own Animator from the bag is put back on')
 
 -- 4. a Summoner: the squad's choice, paid
 bestAvatar = 'IFRIT'

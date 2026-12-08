@@ -174,6 +174,25 @@ local function automatonReady(bot)
             bot:setPetName(xi.petType.AUTOMATON, xi.petName.MK_IV)
         end
 
+        -- (unified gambits) an animator in the ranged slot: the game refuses a maneuver without one (automaton.lua
+        -- onManeuverCheck). The job quest gives a player its Animator; a bot unlocks the job without the quest, so it is given
+        -- one, once ([Bot]Animator: a bot that sells it gets no second one), and wears it whenever the slot has no animator
+        -- (sub skill 10 / 11; the fishing rod comes off for it)
+        local subSkill = bot:getWeaponSubSkillType(xi.slot.RANGED)
+        if subSkill ~= 10 and subSkill ~= 11 then
+            if
+                not bot:hasItem(xi.item.ANIMATOR, xi.inv.INVENTORY) and
+                bot:getCharVar('[Bot]Animator') == 0
+            then
+                bot:setCharVar('[Bot]Animator', 1)
+                bot:addItem(xi.item.ANIMATOR)
+            end
+
+            if bot:hasItem(xi.item.ANIMATOR, xi.inv.INVENTORY) then
+                bot:equipItem(xi.item.ANIMATOR, xi.inv.INVENTORY, xi.slot.RANGED)
+            end
+        end
+
         local build = bot:getCharVar('[Bot]Puppet')
         if build == 0 then
             build = math.random(1, #FRAMES) * 10 + math.random(1, #HEADS)
