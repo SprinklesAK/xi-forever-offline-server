@@ -2155,15 +2155,9 @@ end
 local function skillchainRoles(player)
     local melee = {}
     local customClosers = 0
-    -- (unified gambits, 2026-12-05) the bot players the gambit engine runs in this party take a role too, after the mates
-    local members = squadTrusts(player)
-    for _, m in pairs(player:getParty() or {}) do
-        if m:getID() ~= player:getID() and m:getGambitsEnabled() then
-            members[#members + 1] = m
-        end
-    end
-
-    for _, trust in ipairs(members) do
+    -- (Gambits-only plan) the mates only: an engine-run bot always has a set (its own or the Stock set), so its weapon skill
+    -- rules decide when it opens and closes (bots_party.lua)
+    for _, trust in ipairs(squadTrusts(player)) do
         local ownTp = trust:getLocalVar('SQUAD_WSTP') -- set with !squad ws <slot> <tp>: this mate keeps its own timing
         if trust:getLocalVar('SQUAD_WS_RULES') > 0 or trust:getLocalVar('SQUAD_WS_BYRULES') == 1 then
             -- (Gambits-only plan, phase 2b) its Rule Set holds weapon skill rules: they decide when it opens and closes (the
@@ -2200,12 +2194,7 @@ local function skillchainRoles(player)
             return ar < br
         end
 
-        local ai, bi = a:getLocalVar('SQUAD_ID'), b:getLocalVar('SQUAD_ID')
-        if ai == 0 or bi == 0 then
-            return (ai == 0 and a:getID() or ai) < (bi == 0 and b:getID() or bi) -- (a bot's id is far above any mate id)
-        end
-
-        return ai < bi
+        return a:getLocalVar('SQUAD_ID') < b:getLocalVar('SQUAD_ID')
     end)
 
     for i, trust in ipairs(melee) do

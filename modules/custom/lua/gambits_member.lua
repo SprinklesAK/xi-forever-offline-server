@@ -97,6 +97,7 @@ local FORWARD =
     'getMainJob', 'getSubJob', 'getMainLvl', 'getSubLvl', 'getID', 'getName', 'getZoneID', 'isAlive', 'getPos', 'hasSpell',
     'getWeaponSkillType', 'addGambit', 'removeAllGambits', 'removeGambit', 'setTrustTPSkillSettings', 'getHP', 'getMaxHP',
     'getMP', 'getMaxMP', 'hasStatusEffect', 'isEngaged', 'getTarget', 'checkDistance', 'getAllegiance', 'getTP', 'getHPP', 'getMPP',
+    'getPacketName',
 }
 
 -- the id the player's squad settings for member live under: its character id, or xi.squad.MEMBER_ID_ME for the player itself
@@ -171,8 +172,8 @@ function M.proxy(bot, leader)
     end
 
     -- (2026-12-06, parity audit gaps 3 and 7) the rule build's listeners: the engine asks a member to use an item or a Blood
-    -- Pact through them (SQUAD_ITEM_REQUEST, SQUAD_PACT_REQUEST). A bot answers with its own handler (M.BOT_LISTENERS):
-    -- a real item from its own bags, a pact of its own avatar. Any other listener is reported (M.unsupported), never dropped
+    -- Pact or a pet command through them (SQUAD_ITEM_REQUEST, SQUAD_PACT_REQUEST, SQUAD_PET_REQUEST). A bot answers with its
+    -- own handler (M.BOT_LISTENERS): a real item from its own bags, a pact of its own avatar, its own pet. Any other listener is reported (M.unsupported), never dropped
     -- without a word.
     function proxy:addListener(event, name, fn)
         -- (2026-12-06 review) the player's own gambits (!gambits): the bot handlers would swap a real Summoner's avatar for
@@ -305,6 +306,20 @@ M.BOT_LISTENERS =
         end)
         bot:setLocalVar('SQUAD_PACT_ACCEPTED', accepted and 1 or 0)
     end,
+
+    -- (Gambits-only plan) a pet command rule (Call, Fight, Heel, Reward, Repair, Release, Maneuver; squad_pet_rule.lua for a
+    -- mate): the bot does it with its own pet (bots_pets.lua Pets.command) and answers at once in SQUAD_PET_DONE
+    SQUAD_PET_REQUEST = function(bot, command)
+        local ok, done = pcall(function()
+            return require('modules/custom/lua/bots_pets').command(bot, command)
+        end)
+
+        if not ok then
+            print(string.format('[gambits] %s: pet command failed: %s', bot:getName(), tostring(done)))
+        end
+
+        bot:setLocalVar('SQUAD_PET_DONE', (ok and done == true) and 1 or 0)
+    end,
 }
 
 -- what the squad's rule builders put the rules into when squad.lua has no spawnRules (an older squad.lua): this bot's engine
@@ -333,10 +348,8 @@ function M.settingsKey(leader, bot)
     R = okR and type(R) == 'table' and R or nil
     local rs = R and tonumber(leader:getCharVar(R.varName(id, bot:getMainJob()))) or 0
     local vars = xi.squad.MEMBER_SETTING_VARS or {} -- (squad.lua: the list the rule build reads, kept next to it)
-    local okW, W = pcall(require, 'modules/custom/lua/squad_ws')
-    local ws = (okW and type(W) == 'table' and W.varName) and (tonumber(leader:getCharVar(W.varName(id, bot:getMainJob()))) or 0) or 0
     -- (GAMBIT_REBUILD: !squad reapply / the editor's Apply now for this member)
-    local parts = { tostring(rs), tostring(ws), tostring(bot:getLocalVar('GAMBIT_REBUILD')) }
+    local parts = { tostring(rs), tostring(bot:getLocalVar('GAMBIT_REBUILD')) }
     for _, prefix in ipairs(vars) do
         parts[#parts + 1] = tostring(tonumber(leader:getCharVar(prefix .. id)) or 0)
     end
@@ -349,7 +362,6 @@ end
 function M.install(member, leader)
     member:removeAllGambits()
     member:setTrustTPSkillSettings(ai.tp.ASAP, ai.s.HIGHEST, 0) -- (a weapon skill at 1000 TP, as before, unless the rules say more)
-    member:setLocalVar('SQUAD_SC_ROLE', 0) -- (its skillchain role is given again: the settings above replaced it)
     local ok, err = pcall(function()
         if type(xi.squad.spawnRules) == 'function' then
             local proxy = M.proxy(member, leader)
@@ -367,12 +379,6 @@ function M.install(member, leader)
             member:setLocalVar('GAMBIT_DIST', dist ~= nil and dist + 100 or 0)
             if member:getLocalVar('GAMBIT_TRACE') ~= 0 then
                 print(string.format('[gambits] %s: %d rules put in (job %d, level %d)', member:getName(), count, member:getMainJob(), member:getMainLvl()))
-            end
-
-            -- the weapon skill setting the player chose for it (Gambits, !squad ws), as a mate gets it when called
-            local okW, W = pcall(require, 'modules/custom/lua/squad_ws')
-            if okW and type(W) == 'table' and type(W.onSpawn) == 'function' then
-                W.onSpawn(leader, proxy, { id = M.memberId(member, leader), mjob = member:getMainJob() })
             end
 
             return
