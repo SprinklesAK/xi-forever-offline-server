@@ -1491,9 +1491,20 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         POwner->SetLocalVar("SQUAD_POS_ARC", chosen.arc);
     }
 
-    const auto   nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
-    const uint32 last   = POwner->GetLocalVar("SQUAD_POS_AT");
-    const float  since  = [&]
+    const auto nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
+
+    // (2026-12-09, unification phase 4c, soak U: a mate ran a 40 yalm loop to its arc spot and back) a spot reached only by a long
+    // way round (the far side of a ledge or a wall) is not taken: the usual place for DetourHoldSec, then the spot is tried again
+    constexpr float  DetourRatio   = 3.0f;
+    constexpr uint32 DetourHoldSec = 6;
+    if (const uint32 detour = POwner->GetLocalVar("SQUAD_POS_DETOUR"); detour != 0 && nowSec - detour < DetourHoldSec)
+    {
+        m_PositionPlaced = false;
+        return false;
+    }
+
+    const uint32 last  = POwner->GetLocalVar("SQUAD_POS_AT");
+    const float  since = [&]
     {
         if (last == 0)
         {
@@ -1511,6 +1522,13 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         if (!POwner->PAI->PathFind->PathTo(goal, PATHFLAG_RUN))
         {
             POwner->PAI->PathFind->StepToOnMesh(goal, true);
+        }
+        else if (!POwner->PAI->PathFind->IsPathDirect(DetourRatio))
+        {
+            POwner->PAI->PathFind->Clear();
+            POwner->SetLocalVar("SQUAD_POS_DETOUR", nowSec);
+            m_PositionPlaced = false;
+            return false;
         }
     }
 
