@@ -3551,43 +3551,81 @@ local function squadParserLines(player, text)
         end
     end
 
+    -- the tier asked for, else the best one a bot of `list` can cast (it knows the spell and its job and level allow it:
+    -- requestCanCast, the runner's own test); nil when the family has no spell
+    local function tierFor(fam, key, list)
+        if fam == nil or fam.kind == 'food' or #(fam.spells or {}) == 0 then
+            return nil
+        end
+
+        local name = intent.tiers[key] and fam.spells[intent.tiers[key]] or nil
+        for i = #fam.spells, 1, -1 do
+            local id = name == nil and xi.magic.spell[fam.spells[i]] or nil
+            for _, caster in ipairs(list) do
+                if name == nil and id ~= nil and requestCanCast(caster, id) then
+                    name = fam.spells[i]
+                end
+            end
+        end
+
+        return name or fam.spells[1]
+    end
+
     local lines = {}
     for _, key in ipairs(intent.keys) do
         local fam = d.FAMILIES[key]
-        local name = nil
-        if fam ~= nil and fam.kind ~= 'food' and #(fam.spells or {}) > 0 then
-            name = intent.tiers[key] and fam.spells[intent.tiers[key]] or nil
-            for i = #fam.spells, 1, -1 do
-                local id = name == nil and xi.magic.spell[fam.spells[i]] or nil
-                for _, caster in ipairs(casters) do
-                    -- (it knows the spell and its job and level allow it: requestCanCast, the runner's own test)
-                    if name == nil and id ~= nil and requestCanCast(caster, id) then
-                        name = fam.spells[i]
-                    end
-                end
-            end
-
-            name = name or fam.spells[1]
-        end
-
-        if name ~= nil then
-            local words = string.lower(name):gsub('_', ' ')
-            local who = {}
-            if intent.group then
-                who[#who + 1] = 'all'
+        if fam ~= nil and fam.kind == 'own' then
+            -- (2026-12-09, one chat pipeline) a spell that only lands on its caster (Blink, Stoneskin, Phalanx, Reraise): each
+            -- bot asked casts it on itself, as each squad mate asked does (squad_requests.lua R.run, kind 'own'): the bot you
+            -- named, the bots named after the spell ("stoneskin Belan"), else every bot of the party
+            local own = {}
+            if intent.asked ~= nil then
+                own[1] = intent.asked
             end
 
             for _, m in ipairs(intent.members) do
-                who[#who + 1] = string.lower(m:getName())
+                if intent.asked == nil and bots[string.lower(m:getName())] ~= nil then
+                    own[#own + 1] = m
+                end
             end
 
-            if #who == 0 then
-                who[1] = ''
+            if #own == 0 then
+                for _, bot in pairs(bots) do
+                    own[#own + 1] = bot
+                end
             end
 
-            for _, target in ipairs(who) do
-                local line = string.format('%s %s %s', intent.asked and string.lower(intent.asked:getName()) or '', words, target)
-                lines[#lines + 1] = line:match('^%s*(.-)%s*$')
+            for _, bot in ipairs(own) do
+                local name = tierFor(fam, key, { bot })
+                local id = name and xi.magic.spell[name] or nil
+                if
+                    name ~= nil and
+                    (intent.asked ~= nil or (id ~= nil and requestCanCast(bot, id)))
+                then
+                    lines[#lines + 1] = string.format('%s %s', string.lower(bot:getName()), (string.lower(name):gsub('_', ' ')))
+                end
+            end
+        else
+            local name = tierFor(fam, key, casters)
+            if name ~= nil then
+                local words = string.lower(name):gsub('_', ' ')
+                local who = {}
+                if intent.group then
+                    who[#who + 1] = 'all'
+                end
+
+                for _, m in ipairs(intent.members) do
+                    who[#who + 1] = string.lower(m:getName())
+                end
+
+                if #who == 0 then
+                    who[1] = ''
+                end
+
+                for _, target in ipairs(who) do
+                    local line = string.format('%s %s %s', intent.asked and string.lower(intent.asked:getName()) or '', words, target)
+                    lines[#lines + 1] = line:match('^%s*(.-)%s*$')
+                end
             end
         end
     end
@@ -3658,6 +3696,13 @@ local function spellRequestWords(player, text)
         asked, first = named, 2
     end
 
+    -- (2026-12-09, one chat pipeline) a group word before the spell, the squad mates' "all haste"
+    local groupWords = (okD and d.GROUP) or { all = true, us = true, everyone = true, everybody = true, party = true, group = true }
+    local group = false
+    if groupWords[words[first]] and first < #words then
+        group, first = true, first + 1
+    end
+
     -- the longest spell name from there (cure ii, protect, haste...)
     local spellId, last = nil, nil
     for n = math.min(3, #words - first + 1), 1, -1 do
@@ -3673,14 +3718,24 @@ local function spellRequestWords(player, text)
     end
 
     -- who it is for: a party member's name after the spell, or you; (2026-12-06, parity audit: group targets, as the mates'
-    -- "haste all") "all", "us", "everyone", "party": every party member here in turn
+    -- "haste all") "all", "us", "everyone", "party": every party member here in turn. (2026-12-09, one chat pipeline) every
+    -- word after the spell is one of those or a filler word, as the squad mates read a line (squad_requests.lua R.parse): any
+    -- other word makes the line conversation ("protect is overrated"), and "sneak attack" is left to the abilities
     local target = player
-    local rest = words[last + 1]
-    if rest and rest ~= 'me' and rest ~= 'myself' and people[rest] then
-        target = people[rest]
+    for k = last + 1, #words do
+        local w = words[k]
+        if groupWords[w] then
+            group = true
+        elseif people[w] then
+            target = target == player and people[w] or target
+        elseif
+            w ~= 'me' and
+            w ~= 'myself' and
+            not (okD and d.FILLER[w])
+        then
+            return false
+        end
     end
-
-    local group = rest == 'all' or rest == 'us' or rest == 'everyone' or rest == 'everybody' or rest == 'party' or rest == 'group'
 
     -- (v0.3.3, G1/G16) a squad mate took this request (or the same one is on its way): one answerer, one cast
     local squad = xi.squad
@@ -3697,9 +3752,8 @@ local function spellRequestWords(player, text)
     -- (v0.3.3, G9) a Raise goes on someone who is knocked out. "raise" with nobody named means the first fallen member of your party; a standing
     -- target is no Raise. Before the bot said "sure, raise coming" and cast it at you standing there.
     local kind = type(SquadSpellKind) == 'function' and SquadSpellKind(spellId) or ''
-    if
-        kind == 'dead' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player)
-    then
+    -- (2026-12-09, one chat pipeline: also with !sqreq off; before, "raise" was then cast at you standing and failed in silence)
+    if kind == 'dead' then
         if target == player and player:isAlive() then
             for _, member in pairs(player:getParty() or {}) do
                 if
@@ -3726,9 +3780,11 @@ local function spellRequestWords(player, text)
 
     -- (v0.3.3, G6) a spell that only works on its caster (Warp, Escape, Reraise, Utsusemi) cannot be put on you: no "sure, warp coming" and a cast the
     -- server refuses. A bot you named says so; a general request stays quiet like any request nobody can do.
-    if
-        kind == 'self' and squad ~= nil and squad.requestsOn ~= nil and squad.requestsOn(player)
-    then
+    -- (2026-12-09, one chat pipeline) a bot you named casts it on itself, as a squad mate does ("Belan stoneskin")
+    local onItself = kind == 'self' and asked ~= nil and not group and (target == player or target == asked)
+    if onItself then
+        target = asked
+    elseif kind == 'self' then
         if asked then
             asked:timer(math.random(800, 1600), function(b)
                 chat(b, 4, spellName .. ' only works on myself')
@@ -3741,7 +3797,10 @@ local function spellRequestWords(player, text)
     -- (2026-12-09, one chat pipeline) a spell for the enemy ("dia", "grav", "sleepga ii") goes on the monster the squad
     -- mates would aim it at (squad_requests.lua R.foe: your battle target, else the bot's, else your <t>), not on you
     local foeSpell = kind == 'enemy'
-    local caster, why, far = nil, nil, nil
+    -- (2026-12-09, one chat pipeline) a bot in reach first, else one up to 50 yalms away: the runner (requestRun, requestArea)
+    -- walks it in, waits its turn, the recast and checks the landing. Before, a bot 20-50 yalms away took a one-off walk and a
+    -- single cast outside the runner, cast "protect all" as one Protect on you and an area spell at you.
+    local caster, why, far, farAim = nil, nil, nil, nil
     for _, bot in ipairs(asked and { asked } or bots) do
         local ok, reason = requestCanCast(bot, spellId)
         local aim = target
@@ -3756,38 +3815,16 @@ local function spellRequestWords(player, text)
             caster, target = bot, aim
             break
         elseif ok and far == nil and bot:checkDistance(aim) <= 50 then
-            far = bot -- (2026-12-06, parity audit B9: a mate walks in to a target out of reach; a bot does too)
-            if foeSpell then
-                caster, target = bot, aim -- (the runner walks it in: requestFoeStand)
-                break
-            end
+            far, farAim = bot, aim -- (2026-12-06, parity audit B9: a mate walks in to a target out of reach; a bot does too)
+        elseif ok then
+            reason = 'far'
         end
 
         why = why or reason
     end
 
     if not caster and far then
-        local st = state[far:getID()] or {}
-        state[far:getID()] = st
-        st.partyWait = os.time() + 10
-        BotFollow(far:getID(), target, 8)
-        claimForRequest(far, spellId, { target }, 10)
-        far:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'on my way, ' .. spellName .. ' in a moment')
-        end)
-
-        local playerId, targetId, targetName = player:getID(), target:getID(), target:getID() == player:getID() and 'you' or target:getName()
-        far:timer(5000, function(b)
-            -- (2026-12-06 review) looked up again: a handle kept in a timer can outlive its entity (a zone, a dismissed mate)
-            local t = xi.bots.partyMember(playerId, targetId)
-            if t and b:isAlive() and t:isAlive() and b:checkDistance(t) <= 20 then
-                BotCast(b:getID(), spellId, t)
-            else
-                chat(b, 4, "can't get to " .. targetName)
-            end
-        end)
-
-        return true
+        caster, target = far, farAim
     end
 
     if not caster then
@@ -3796,7 +3833,7 @@ local function spellRequestWords(player, text)
         if asked then
             local line = ({ job = "can't cast " .. spellName .. ' on this job', mp = 'not enough mp for that',
                             recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName,
-                            notarget = 'nothing to aim that at' })[why or 'unknown']
+                            notarget = 'nothing to aim that at', far = 'too far away for that' })[why or 'unknown']
             asked:timer(math.random(800, 1600), function(b)
                 chat(b, 4, line)
             end)
@@ -3865,7 +3902,11 @@ local function spellRequestWords(player, text)
 
     -- (2026-12-07, manual test: "protectra" was answered and never cast) a spell that only goes on its caster and reaches the
     -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you (requestArea)
-    if type(SquadSpellOnCaster) == 'function' and SquadSpellOnCaster(spellId) then
+    if
+        not onItself and
+        type(SquadSpellOnCaster) == 'function' and
+        SquadSpellOnCaster(spellId)
+    then
         st.requestUntil = os.time() + 3
         claimForRequest(caster, spellId, { caster }, 10)
         requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
@@ -3983,7 +4024,8 @@ local ONE_HOUR = { 'MIGHTY_STRIKES', 'HUNDRED_FISTS', 'BENEDICTION', 'MANAFONT',
     'AZURE_LORE', 'WILD_CARD', 'OVERDRIVE' }
 local function abilityRequest(player, text)
     local words = {}
-    for w in string.gmatch(string.lower(text or ''):gsub("'", ''), '%a+') do
+    -- (2026-12-09, one chat pipeline) digits are kept: "2hr", "2hour" are two-hour words
+    for w in string.gmatch(string.lower(text or ''):gsub("'", ''), '%w+') do
         if not REQUEST_FILLER[w] then
             words[#words + 1] = w
         end
@@ -4014,7 +4056,10 @@ local function abilityRequest(player, text)
     end
 
     local key = string.upper(table.concat(words, '_', first))
-    local oneHour = key == '2HR' or key == 'SP' or key == 'ONE_HOUR' or key == 'TWOHOUR' or key == 'HR'
+    -- (2026-12-09, one chat pipeline) the squad mates' two-hour words, one list (squad_requests_data.lua D.TWO_HOUR): "two hour",
+    -- "2hour", "sp ability" were missing for bots
+    local okW, wordData = pcall(require, 'modules/custom/lua/squad_requests_data')
+    local oneHour = okW and wordData.TWO_HOUR[string.lower(key)] == true
     if not oneHour and (xi.jobAbility == nil or xi.jobAbility[key] == nil) then
         return false
     end
