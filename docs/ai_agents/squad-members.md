@@ -38,6 +38,13 @@ party member, and every squad or Gambits feature has to work for all three unles
   (`!squad attack`, `!squad fighton`, the camp focus and fight radius, `!squad engage`, `!squad delay`) is
   `squad_engage.h`, bound to Lua as `SquadOrderedTarget`, `SquadFightOnTarget`, `SquadCampFocus`, `SquadCampFightRadius`,
   `SquadJoinsFight` and `SquadEngageDelayPassed`. Change the rule there, not in a copy.
+- Where members stand is one spacing service, `squad_spacing.h` (`squad::spacing`): the companions of the party in party
+  order (`Companions`: the party's characters, then the trusts), their slot (`SlotOf`), where a body is headed (`PendingSpot`:
+  a trust's path end, a bot's reservation from bots.cpp), the chosen position spot (`ChosenSpot`: behind, TA partner, with
+  you), the camp hold spot (`CampSpot`). The trust controller calls it; bots.cpp counts the mates' spots (`TrustSpots`) in its
+  occupancy; bots.lua calls `SquadPositionSpot`, `SquadCampSpot` and `SquadFollowDistance` (follow distances live in
+  `squad_follow.h`), and joins the idle ring through `SQUAD_IDLEFUN.botRing`. A new spot or spacing rule goes there, counting
+  every body of the party, never `PTrusts` alone.
 - A feature that is really for squad mates only (calling, gear, bags, ciphers, mounts) says so with the comment
   `(mates only)` on the line.
 - `modules/custom/tests/test_member_layer.lua` fails when a squad or Gambits file gains a trust-only lookup. Keep it green.
