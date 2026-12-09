@@ -1,0 +1,29 @@
+# Squad members: mates, bots and the player (XI: Forever Offline)
+
+Squad and Gambits features act on **members**, not on trusts. Since the unified gambits work, one engine runs three kinds of
+party member, and every squad or Gambits feature has to work for all three unless it is truly about squad mates:
+
+| Kind | What it is | Its settings live under |
+|---|---|---|
+| mate | a squad mate (a trust with a squad record) | its mate id |
+| bot | a bot player in your party (a real character, account 21000000 and up) | its character id |
+| me | the player itself with `!gambits on` | `xi.squad.MEMBER_ID_ME` |
+
+## Rules for new code
+
+- Find members through `modules/custom/lua/squad_members.lua`:
+  - `members.records(player)` for the list;
+  - `members.find(player, arg)` for a slot, name, bot id or "me";
+  - `members.entity(player, rec)` for the one test of "here";
+  - `members.present(player)` for everyone here.
+
+  Do not scan `getPartyWithTrusts()` for `xi.objType.TRUST`, read `SQUAD_ID`, or call `GetSquad`, `squadTrusts`, `mateOut` or `findMate` in a new feature.
+- To ask whether an entity plays by the squad's rules (reach, area sizes, role songs and rolls, position-free abilities),
+  use `entity:playsBySquadRules()` in Lua and `battleutils::PlaysBySquadRules` in C++. Never `objtype == TYPE_TRUST` or
+  `isSquadMate()` for a rule.
+- Engine code (`gambits_container.cpp`) asks its host (`gambits_host.h`). It does not cast to `CTrustEntity`, and it does not loop over `PMaster->PTrusts`.
+- A feature that is really for squad mates only (calling, gear, bags, ciphers, mounts) says so with the comment
+  `(mates only)` on the line.
+- `modules/custom/tests/test_member_layer.lua` fails when a squad or Gambits file gains a trust-only lookup. Keep it green.
+  Lower a file's number in it when you move that file onto the member layer.
+- Test a feature with a squad mate, with a bot in your party, and with yourself under `!gambits on`.

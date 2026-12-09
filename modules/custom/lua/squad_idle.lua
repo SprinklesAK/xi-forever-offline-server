@@ -17,13 +17,12 @@ SQUAD_IDLE_MOD = SQUAD_IDLE_MOD or {}
 local I = SQUAD_IDLE_MOD
 I.every = 2000 -- ms between passes while it is on
 
+-- (2026-12-09, the member layer) every member here: your summoned mates and the bots of your party (bots.lua stops following,
+-- engaging and keeping its range while SQUAD_IDLE is on, as trust_controller.cpp does for a mate). Before, only trusts.
 local function mates(player)
     local out = {}
-    local ok, party = pcall(function() return player:getPartyWithTrusts() end)
-    for _, e in pairs(ok and party or {}) do
-        if e:getObjType() == xi.objType.TRUST and e:getLocalVar('SQUAD_ID') ~= 0 then
-            out[#out + 1] = e
-        end
+    for _, member in ipairs(require('modules/custom/lua/squad_members').present(player)) do
+        out[#out + 1] = member.entity
     end
 
     return out

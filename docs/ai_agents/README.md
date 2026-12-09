@@ -62,3 +62,4 @@ Push back against writing pull request message bodies, commit titles and bodies,
 - [Retail Packet Captures Format Guide](retail-packet-captures.md): Overview of the standard directory structure of retail packet captures and instructions on how to utilize `eventview`, `npclogger`, `caplog`, and `packetviewer` data.
 - [Interaction Framework Migration & Verification Guide](interaction-framework-migration.md): Detailed workflow for converting old-style NPC scripts to the modern Interaction Framework, including verification strategies using retail captures, event dumps, and wikis.
 - [NPC Script Header Guide](npc-header-guide.md): Instructions on how to format NPC script headers, locate Zone IDs, and find NPC positions in the database.
+- [Squad Members Guide](squad-members.md): XI: Forever Offline squad and Gambits features act on members (squad mates, bots in your party and the player); find them through `squad_members.lua`, never by looking for trusts.

@@ -16,7 +16,7 @@
 --  - J.applyRoles(mob): the party roles set with !squad partyrole <slot|name|me>, on the mates and on you, for the engine's TANK,
 --    MELEE, CASTER and RANGED targets (local var SQUAD_ROLE; 0 = by main job, as before)
 --  - J.setRole(player, mate, role): the one setter of a party role (!squad partyrole and the Gambits editor's !gsq prs):
---    stored in the char var, and set at once on you or on the mate when it is out (J.ownTrust: only your own trust)
+--    stored in the char var, and set at once on you or on the mate when it is out (squad_members.lua M.entity: only your own trust)
 --  - J.petCare(mob, pet, now): a Beastmaster's pet follows its master's target; a Dragoon uses Spirit Link when its
 --    wyvern is badly hurt (only when the mate's Rule Set does not use Spirit Link itself)
 -- Everything here needs the job expansion's xi_map (squad.cpp registers SquadJobExpansionEngine); without it, nothing is
@@ -522,71 +522,6 @@ function J.targetWords(letters)
     return table.concat(words, ', ')
 end
 
-local function idOf(entity)
-    local ok, id = pcall(function()
-        return entity:getID()
-    end)
-
-    return ok and id or nil
-end
-
--- the summoned squad mate with this id that belongs to THIS player, or nil. (getPartyWithTrusts also returns the trusts
--- of the other party members, e.g. a dualbox character's squad: only a trust whose master is this player counts.)
-function J.ownTrust(player, mateId)
-    if player == nil or mateId == nil or mateId == 0 then
-        return nil
-    end
-
-    local okP, party = pcall(function()
-        return player:getPartyWithTrusts()
-    end)
-
-    local me = idOf(player)
-    for _, member in pairs((okP and type(party) == 'table') and party or {}) do
-        local okT, isTrust = pcall(function()
-            return member:getObjType() == xi.objType.TRUST
-        end)
-
-        if okT and isTrust and member:getLocalVar('SQUAD_ID') == mateId then
-            local okM, master = pcall(function()
-                return member:getMaster()
-            end)
-
-            if
-                okM and
-                master ~= nil and
-                type(master) ~= 'number' and
-                type(master) ~= 'boolean' and
-                me ~= nil and
-                idOf(master) == me
-            then
-                return member
-            end
-        end
-    end
-
-    return nil
-end
-
--- (unified gambits, 2026-12-09 test: a WHM bot in the party showed "not summoned" in Party roles) the entity that carries a
--- member's role now: your summoned squad mate (J.ownTrust), or a bot of your party in your zone (its record from
--- gambits_member.lua, xi.squad.extraMembers, carries the bot itself); nil when it is not here
-function J.memberEntity(player, mate)
-    if not mate.bot then
-        return J.ownTrust(player, mate.id)
-    end
-
-    local ok, here = pcall(function()
-        return mate.entity ~= nil and mate.entity:getZoneID() == player:getZoneID()
-    end)
-
-    if ok and here then
-        return mate.entity
-    end
-
-    return nil
-end
-
 -- the stored and the live role of you (mate nil) or one of your mates, read from where they are kept:
 -- { set = stored role 0-4, live = the role the engine reads now (nil when the mate is not out), out = bool }
 function J.roleState(player, mate, trust)
@@ -594,7 +529,8 @@ function J.roleState(player, mate, trust)
         return { set = player:getCharVar(roleVar(nil)), live = player:getLocalVar('SQUAD_ROLE'), out = true }
     end
 
-    trust = trust or J.memberEntity(player, mate)
+    -- (unified gambits) the member layer's one test of "here": your summoned mate, a bot of your party in your zone
+    trust = trust or require('modules/custom/lua/squad_members').entity(player, mate)
     local live = nil
     if trust ~= nil then
         local okL, v = pcall(function()
@@ -623,7 +559,7 @@ function J.setRole(player, mate, value)
     end
 
     player:setCharVar(roleVar(mate.id), value)
-    local trust = J.memberEntity(player, mate)
+    local trust = require('modules/custom/lua/squad_members').entity(player, mate)
     if trust ~= nil then
         pcall(function()
             trust:setLocalVar('SQUAD_ROLE', value)

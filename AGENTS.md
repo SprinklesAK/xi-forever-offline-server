@@ -59,6 +59,12 @@ These rules cover comments, commit messages, PR descriptions and docs.
 - Functions that return a value use a trailing return type: `auto getName() const -> std::string;`.
 - No C-style casts. Use `static_cast`, or `dynamic_cast` to downcast.
 
+## Squads, bots and the player
+
+- Squad and Gambits features act on members: squad mates, bots in your party and the player. Find them through
+  `modules/custom/lua/squad_members.lua`, never by looking for trusts. See
+  [`docs/ai_agents/squad-members.md`](docs/ai_agents/squad-members.md); `test_member_layer.lua` checks it.
+
 ## Before you finish
 
 ```sh

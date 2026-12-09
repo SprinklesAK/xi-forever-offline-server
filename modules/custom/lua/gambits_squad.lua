@@ -1073,30 +1073,17 @@ end
 
 -- ---------------------------------------------------------------- read-only requests
 local function mateOut(player, mateId)
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then
-            return member
-        end
+    -- (2026-12-09, the member layer: squad_members.lua) your own summoned mate (the master and co-op owner checked), a bot of
+    -- your party in your zone, or you while !gambits is on. Before, a mate of another master with the same id counted, and a
+    -- bot in another zone counted as out while the editor's presence said "away".
+    local members = require('modules/custom/lua/squad_members')
+    local rec = members.bySettingsId(player, mateId)
+    local entity = rec ~= nil and members.entity(player, rec) or nil
+    if rec ~= nil and members.kindOf(rec) == 'me' and not members.engineOn(entity) then
+        return nil
     end
 
-    -- (unified gambits) an engine-run bot of the party, or the player with !gambits on: the character itself
-    if
-        type(xi.squad) == 'table' and
-        type(xi.squad.memberId) == 'function' and
-        type(xi.squad.extraMembers) == 'function'
-    then
-        for _, member in pairs(player:getParty() or {}) do
-            if
-                xi.squad.memberId(member, player) == mateId and
-                member.getGambitsEnabled ~= nil and
-                member:getGambitsEnabled()
-            then
-                return member
-            end
-        end
-    end
-
-    return nil
+    return entity
 end
 
 local function visible(set, charId)
@@ -1115,23 +1102,8 @@ end
 -- the squad mates, then (unified gambits) the gambit-engine members: you (slot 99) and the bots of your party
 -- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
-    local list = (GetSquad and GetSquad(player:getID())) or {}
-    -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
-    if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
-        local copy = {}
-        for i, m in ipairs(list) do
-            copy[i] = m
-        end
-
-        local okE, extra = pcall(xi.squad.extraMembers, player)
-        for _, m in ipairs(okE and extra or {}) do
-            copy[#copy + 1] = m
-        end
-
-        return copy
-    end
-
-    return list
+    -- (2026-12-09) the member layer's list: your mates, then you, then your party's bots (squad_members.lua M.records)
+    return require('modules/custom/lua/squad_members').records(player)
 end
 
 -- (2026-12-06, Discord Ichirou) a deleted set is no longer anyone's choice: each of this character's mates that had it
