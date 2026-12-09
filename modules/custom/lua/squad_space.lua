@@ -82,7 +82,7 @@ local function playerChose(mob)
         return false
     end
 
-    local id = mob:getLocalVar('SQUAD_ID')
+    local id = require('modules/custom/lua/squad_members').settingsId(master, mob)
     local ok, v = pcall(function() return master:getCharVar('SQUAD_RANGE_' .. id) end)
     return ok and (v or 0) >= 1
 end

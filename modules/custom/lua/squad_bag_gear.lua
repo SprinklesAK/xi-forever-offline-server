@@ -103,7 +103,7 @@ function G.install()
     end
 
     rawset(_G, 'GetSquad', function(charId, ...)
-        local squad = keep.GetSquad(charId, ...)
+        local squad = keep.GetSquad(charId, ...) -- (mates only) mate gear from the bags
         if type(squad) ~= 'table' then
             return squad
         end
@@ -347,7 +347,7 @@ function G.refillAmmo(owner, trust, itemId)
         return
     end
 
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a mate's ammo bag
     local worn = (G.outfits(owner, mateId)[trust:getMainJob()] or {})[3]
     if worn ~= itemId then
         return
@@ -398,7 +398,7 @@ end
 function G.onAmmoUsed(trust, ammoId, spent, left, deps)
     deps = deps or {}
     local owner = trust:getMaster()
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a mate's ammo bag
     if owner == nil or mateId == 0 then
         return
     end

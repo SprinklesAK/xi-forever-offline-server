@@ -180,7 +180,7 @@ end
 -- A medicine, juice or food traded to a mate while its owner is in bag mode: it goes into that mate's bag.
 -- offer = { itemId, slot, quantity }; name = the item's name for the messages. Always true (handled).
 function B.onTrade(player, owner, trust, offer, name, say)
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a trade into a mate's bag
     local count = math.max(1, tonumber(offer.quantity) or 1)
     if mateId == 0 then
         say('failed')
@@ -255,7 +255,7 @@ function B.pickFood(owner, mob, food, meals)
         return nil
     end
 
-    local have, order = B.stock(owner, mob:getLocalVar('SQUAD_ID'))
+    local have, order = B.stock(owner, mob:getLocalVar('SQUAD_ID')) -- (mates only) a mate's bag
     if have == nil then
         return nil, 'nobags'
     end

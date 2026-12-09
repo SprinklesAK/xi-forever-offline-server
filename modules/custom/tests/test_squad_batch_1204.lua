@@ -76,10 +76,25 @@ local set = {}
 local mateVars = {}
 trusts = { { getLocalVar = function(_, k) return k == 'SQUAD_ID' and 3 or 0 end, setLocalVar = function(_, k, v) mateVars[k] = v end } }
 local p2 = { setCharVar = function(_, k, v) set[k] = v end }
+-- (2026-12-09) the member here under that settings id comes from the member layer (squad_members.lua hereById)
+local membersWas = package.loaded['modules/custom/lua/squad_members']
+package.loaded['modules/custom/lua/squad_members'] =
+{
+    hereById = function(_, id)
+        for _, t in ipairs(trusts) do
+            if t:getLocalVar('SQUAD_ID') == id then
+                return t
+            end
+        end
+
+        return nil
+    end,
+}
 SQUAD_CAMPX.setOpenerSpell(p2, 3, 376)
+package.loaded['modules/custom/lua/squad_members'] = membersWas
 check(set.SQUAD_PULLSPELL_3 == 376 and mateVars.SQUAD_PULL_SPELL == 376, 'kept per mate and put on the mate')
-check(squad:find("trust:setLocalVar('SQUAD_PULL_SPELL', player:getCharVar('SQUAD_PULLSPELL_' .. trust:getLocalVar('SQUAD_ID')))", 1, true) ~= nil,
-    'campApply puts it on the mate when the camp is set')
+check(squad:find("trust:setLocalVar('SQUAD_PULL_SPELL', player:getCharVar(string.format('SQUAD_PULLSPELL_%d', memberId)))", 1, true) ~= nil,
+    'campApply puts it on the mate (or bot) when the camp is set')
 local cpp = readAll(SERVER .. '/src/map/ai/controllers/trust_controller.cpp')
 check(cpp:find('PTrust->GetLocalVar("SQUAD_PULL_SPELL")', 1, true) ~= nil, 'campPullSpell tries it first (C++)')
 
@@ -185,8 +200,16 @@ do
     local src = sq2
     local a = assert(src:find('function squadCampBase%('))
     local b = assert(src:find('\nend\n', a)) + 4
-    local env = setmetatable({ squadTrusts = function() return { { isAlive = function() return true end, getMainLvl = function() return 53 end,
-        getPacketName = function() return 'Low' end } } end }, { __index = _G })
+    -- (2026-12-09) the members here come from the member layer (squad_members.lua here: your mates and your party's bots)
+    local low = { { isAlive = function() return true end, getMainLvl = function() return 53 end, getPacketName = function() return 'Low' end } }
+    local stubRequire = function(name)
+        if name == 'modules/custom/lua/squad_members' then
+            return { here = function() return low end }
+        end
+
+        return require(name)
+    end
+    local env = setmetatable({ require = stubRequire }, { __index = _G })
     local chunk = assert((loadstring or load)(src:sub(a, b) .. '\nreturn squadCampBase'))
     if setfenv then setfenv(chunk, env) end
     local base = chunk()

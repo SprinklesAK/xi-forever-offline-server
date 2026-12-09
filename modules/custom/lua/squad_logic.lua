@@ -94,6 +94,7 @@ function L.mates(player)
     local out = {}
     local req = rawget(_G, 'SQUAD_REQ') -- squad_requests.lua (v0.3.3 fixes); absent or off: every mate that is out and alive is asked
     for _, member in pairs(player:getPartyWithTrusts()) do
+        -- TODO(member layer): bots answer party chat through their own parser (bots.lua); one chat pipeline (phase 2) dispatches to members
         if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive()
             and (xi.squad.mine == nil or xi.squad.mine(player, member))
             and (req == nil or req.mayAnswer == nil or req.mayAnswer(player, member)) then

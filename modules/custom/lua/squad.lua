@@ -902,7 +902,7 @@ local function eatIfNeeded(mob)
             return
         end
 
-        local took, code = xi.squad.bags.use(bagOwner, mob:getLocalVar('SQUAD_ID'), meal.id)
+        local took, code = xi.squad.bags.use(bagOwner, mob:getLocalVar('SQUAD_ID'), meal.id) -- (mates only) a mate eats from its squad bag
         if not took then
             xi.squad.bags.complain(bagOwner, mob, code)
             return
@@ -980,7 +980,7 @@ local function clampLevel(value)
     return math.max(1, math.min(MAX_LEVEL, math.floor(value)))
 end
 
-local function findMate(squad, slot)
+local function findMate(squad, slot) -- (mates only) a mate by its squad slot
     for _, mate in ipairs(squad) do
         if mate.slot == slot then
             return mate
@@ -1059,9 +1059,9 @@ local function describe(mate, player)
     return string.format('[%d] %s  %s%d%s%s', mate.slot, mate.name, jobNames[mate.mjob] or '???', main, subText, look)
 end
 
-local function summonedMate(player, squadId)
+local function summonedMate(player, squadId) -- (mates only) a summoned squad mate (the trust) by its mate id
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == squadId then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == squadId then -- (mates only) the trust with that mate id
             return member
         end
     end
@@ -1070,7 +1070,7 @@ local function summonedMate(player, squadId)
 end
 
 local function isSummoned(player, squadId)
-    return summonedMate(player, squadId) ~= nil
+    return summonedMate(player, squadId) ~= nil -- (mates only) is that squad mate summoned
 end
 
 -----------------------------------
@@ -1192,10 +1192,10 @@ local function campEncode(value)
     return math.floor(value * 100 + 0.5) + 10000000
 end
 
-local function squadTrusts(player)
+local function squadTrusts(player) -- (mates only) the summoned squad mates (trusts); members: squad_members.lua
     local out = {}
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and xi.squad.mine(player, member) then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and xi.squad.mine(player, member) then -- (mates only) your own squad mate trusts
             out[#out + 1] = member
         end
     end
@@ -1206,8 +1206,8 @@ end
 -- (2026-11-22, squad_shell.lua) { [mate id] = true } for the mates out with you now
 xi.squad.outIds = function(player)
     local out = {}
-    for _, trust in ipairs(squadTrusts(player)) do
-        out[trust:getLocalVar('SQUAD_ID')] = true
+    for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the mate personas on your linkshell (squad_shell.lua)
+        out[trust:getLocalVar('SQUAD_ID')] = true -- (mates only) mate ids
     end
 
     return out
@@ -1222,9 +1222,11 @@ local function campApply(player, trust)
         trust:setLocalVar('SQUAD_CAMP_Z', campEncode(c.z))
         trust:setLocalVar('SQUAD_CAMP', 1)
         -- (2026-12-01) this mate's pull opener (SQUAD_CAMPX.OPENERS; trust_controller.cpp DoCampPullTick)
-        trust:setLocalVar('SQUAD_PULL_OPENER', player:getCharVar('SQUAD_PULLOPEN_' .. trust:getLocalVar('SQUAD_ID')))
+        -- (2026-12-09, the member layer) under the member's settings id: a bot's own, not slot 0
+        local memberId = require('modules/custom/lua/squad_members').settingsId(player, trust)
+        trust:setLocalVar('SQUAD_PULL_OPENER', player:getCharVar(string.format('SQUAD_PULLOPEN_%d', memberId)))
         -- (2026-12-04) and the spell it opens with, when one was chosen (SQUAD_CAMPX.setOpenerSpell; campPullSpell)
-        trust:setLocalVar('SQUAD_PULL_SPELL', player:getCharVar('SQUAD_PULLSPELL_' .. trust:getLocalVar('SQUAD_ID')))
+        trust:setLocalVar('SQUAD_PULL_SPELL', player:getCharVar(string.format('SQUAD_PULLSPELL_%d', memberId)))
     else
         trust:setLocalVar('SQUAD_CAMP', 0)
         trust:setLocalVar('SQUAD_PULL_PHASE', 0)
@@ -1235,9 +1237,10 @@ end
 -- (unified gambits, 2026-12-06) an engine-run bot takes the camp the same way (bots.lua, every think): the engine's camp reach
 xi.squad.campApply = campApply
 
+-- (2026-12-09, the member layer) the mates and the bots here take it at once (a bot also takes it at its next think)
 local function campApplyAll(player)
-    for _, trust in ipairs(squadTrusts(player)) do
-        campApply(player, trust)
+    for _, member in ipairs(require('modules/custom/lua/squad_members').here(player)) do
+        campApply(player, member)
     end
 end
 
@@ -1668,10 +1671,10 @@ end
 -- set (id) or clear (0) the pull spell of mate `who`, kept for it and put on it now if it is out
 function SQUAD_CAMPX.setOpenerSpell(player, who, id)
     player:setCharVar('SQUAD_PULLSPELL_' .. who, id)
-    for _, trust in ipairs(squadTrusts(player)) do
-        if trust:getLocalVar('SQUAD_ID') == who then
-            trust:setLocalVar('SQUAD_PULL_SPELL', id)
-        end
+    -- (2026-12-09, the member layer) the member here under that settings id: a mate or a bot puller
+    local member = require('modules/custom/lua/squad_members').hereById(player, who)
+    if member ~= nil then
+        member:setLocalVar('SQUAD_PULL_SPELL', id)
     end
 end
 
@@ -1707,6 +1710,7 @@ function SQUAD_CAMPX.pullSpellChoices(player)
         return {}
     end
 
+    -- TODO(member layer): a bot puller (c.pullerBot) gets no spell list here: SquadPullSpellChoices takes a trust
     for _, trust in ipairs(squadTrusts(player)) do
         if trust:getLocalVar('SQUAD_ID') == who then
             local ok, list = pcall(choices, trust)
@@ -1938,10 +1942,12 @@ function squadCampBase(player)
         return lvl, who
     end
 
+    -- (2026-12-09, the member layer) the bots of your party fight the pull too: the lowest of you, your mates and your bots
     pcall(function()
-        for _, t in ipairs(squadTrusts(player)) do
+        for _, t in ipairs(require('modules/custom/lua/squad_members').here(player)) do
             if t:isAlive() and t:getMainLvl() > 0 and t:getMainLvl() < lvl then
-                lvl, who = t:getMainLvl(), t:getPacketName()
+                -- (a bot's packet name is empty: its own name)
+                lvl, who = t:getMainLvl(), t:getPacketName() ~= '' and t:getPacketName() or t:getName()
             end
         end
     end)
@@ -2253,10 +2259,10 @@ local function campTick(mob)
         return -- (you pull: the mates hold and fight what you bring)
     end
 
-    local trusts = squadTrusts(player)
+    local trusts = squadTrusts(player) -- (mates only) the mate puller and the mates' own waits; bots and players: squadCampWaitsFor, a bot puller: c.pullerBot
     local puller
     for _, trust in ipairs(trusts) do
-        if trust:getLocalVar('SQUAD_ID') == c.puller then
+        if trust:getLocalVar('SQUAD_ID') == c.puller then -- (mates only) the mate puller
             puller = trust
         end
     end
@@ -2361,7 +2367,7 @@ local function campTick(mob)
                 -- (F5/B1, 2026-11-25) only a mate that went out for the monster being pulled is called back; a mate still finishing
                 -- the last one (an early pull) or fighting a link at camp keeps at it
                 for _, trust in ipairs(trusts) do
-                    if trust:getLocalVar('SQUAD_ID') ~= c.puller and trust:isEngaged() then
+                    if trust:getLocalVar('SQUAD_ID') ~= c.puller and trust:isEngaged() then -- (mates only) the pull hold is the trust controller's (SQUAD_HOLD)
                         local onPulled = true
                         pcall(function()
                             local t = trust:getTarget()
@@ -2664,8 +2670,8 @@ local function campStatus(player)
         local b = GetPlayerByID(c.pullerBot)
         who = b and (b:getName() .. ' (bot)') or 'a bot who left'
     elseif c.puller ~= 0 then
-        for _, trust in ipairs(squadTrusts(player)) do
-            if trust:getLocalVar('SQUAD_ID') == c.puller then
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the mate puller's name; a bot puller is named above
+            if trust:getLocalVar('SQUAD_ID') == c.puller then -- (mates only) the mate puller
                 who = trust:getPacketName()
             end
         end
@@ -2925,7 +2931,7 @@ end
 local function chatActiveNames(player)
     local names = {}
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then -- (mates only) the AI chat bridge speaks for squad mates; bots talk through bots_chat
             names[#names + 1] = member:getPacketName()
         end
     end
@@ -2935,7 +2941,7 @@ end
 
 local function chatHasActive(player)
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then -- (mates only) the AI chat bridge, as above
             return true
         end
     end
@@ -3076,7 +3082,7 @@ local function chatFight(player)
 
     local mates = {}
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then -- (mates only) the AI chat bridge's fight lines, as above
             local name = member:getPacketName()
             local hp, mp = chatPercent(member, 'getHP', 'getMaxHP'), chatPercent(member, 'getMP', 'getMaxMP')
             mates[#mates + 1] = string.format('%s:%d:%d', name, hp, mp)
@@ -4299,7 +4305,7 @@ local function callMate(player, mate)
         end
     end
 
-    local present = summonedMate(player, mate.id)
+    local present = summonedMate(player, mate.id) -- (mates only) calling a squad mate
     if present ~= nil and not present:isAlive() then
         -- (2026-11-23) its fallen body is still here, waiting for a Raise: take it away and call the mate fresh
         pcall(SquadDismissMate, present)
@@ -4560,7 +4566,7 @@ local function callMate(player, mate)
         if owner ~= nil and mobArg:isAlive() then -- (who is out, for the call back after zoning)
             local seen = zoneOut[owner:getID()] or {}
             zoneOut[owner:getID()] = seen
-            seen[mobArg:getLocalVar('SQUAD_ID')] = os.time()
+            seen[mobArg:getLocalVar('SQUAD_ID')] = os.time() -- (mates only) who to call back after zoning
         end
 
         if xi.squad.buffs then
@@ -5005,7 +5011,7 @@ function squadBlueState(player, mate)
     end
 
     for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mate.id then
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mate.id then -- (mates only) a mate's blue magic set
             local st = {
                 slots = member:getLocalVar('SQUAD_BLU_SLOTS'), points = member:getLocalVar('SQUAD_BLU_POINTS'),
                 used = member:getLocalVar('SQUAD_BLU_USED'), auto = member:getLocalVar('SQUAD_BLU_AUTO') == 1,
@@ -5126,6 +5132,7 @@ end
 xi.squad.ATTACK_REACH = 50      -- yalms from you: as far as you can target
 xi.squad.ATTACK_CAMP_REACH = 20 -- at a camp the squad only fights this close to it (CampFightRadius in trust_controller.cpp)
 xi.squad.attackOrder = function(player, stop)
+    -- TODO(member layer): bots take !squad attack / stop through xi.bots.squadOrder (a second loop); one loop over members.here once bots obey the mates' order vars
     local mates = squadTrusts(player)
     if stop then
         local had = player:getLocalVar('SQUAD_ATTACK_TARGET') ~= 0
@@ -5236,6 +5243,7 @@ function SQUAD_F18.partyFighting(master)
         return true
     end
 
+    -- TODO(member layer): an engaged bot does not count as the party fighting for a mate's rest in fights; bots rest by bots.lua fightPause
     for _, mate in ipairs(squadTrusts(master)) do
         if mate:isEngaged() then
             return true
@@ -5644,6 +5652,7 @@ function SQUAD_IDLEFUN.pickSpot(mob, master, stay)
     local cx, cz = dec(master:getLocalVar('SQUAD_RING_X')), dec(master:getLocalVar('SQUAD_RING_Z'))
     local now = os.time()
     local others = {}
+    -- TODO(member layer): bots have no idle ring spot (SQUAD_RING_SX/SZ); their places are not avoided until they join the ring
     for _, other in ipairs(squadTrusts(master)) do
         if other:getID() ~= mob:getID() then
             local ox, oz = other:getLocalVar('SQUAD_RING_SX'), other:getLocalVar('SQUAD_RING_SZ')
@@ -5988,19 +5997,19 @@ resyncSquad = function(mob)
 
     local out = {}
     for _, member in pairs(master:getPartyWithTrusts()) do
-        if member:getObjType() == xi.objType.TRUST then
+        if member:getObjType() == xi.objType.TRUST then -- (mates only) the level resync calls squad mates back
             if member:isEngaged() then
                 return -- someone is still fighting: try again in a moment
             end
 
-            local squadId = member:getLocalVar('SQUAD_ID')
+            local squadId = member:getLocalVar('SQUAD_ID') -- (mates only) mate ids to call back
             if squadId > 0 then
                 out[squadId] = true
             end
         end
     end
 
-    local squad = GetSquad(master:getID())
+    local squad = GetSquad(master:getID()) -- (mates only) the squad records to call back
     local again = {}
     for _, mate in ipairs(squad) do
         if out[mate.id] then
@@ -6130,7 +6139,7 @@ xi.squad.RAISE_HP = { 0.10, 0.25, 0.50, 1.00 }
 
 xi.squad.onMateFell = function(mob)
     local owner = mob:getMaster()
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = mob:getLocalVar('SQUAD_ID') -- (mates only) a fallen squad mate's body waits for a Raise
     if owner == nil or owner:getObjType() ~= xi.objType.PC or mateId == 0 then
         return
     end
@@ -6140,7 +6149,7 @@ xi.squad.onMateFell = function(mob)
     owner:printToPlayer(string.format('%s has fallen. Raise them within %d minutes, or call them again.', mob:getPacketName(),
         math.floor(xi.squad.RAISE_WAIT_SECONDS / 60)), xi.msg.channel.SYSTEM_3)
     owner:timer(xi.squad.RAISE_WAIT_SECONDS * 1000, function(entity)
-        local body = summonedMate(entity, mateId)
+        local body = summonedMate(entity, mateId) -- (mates only) the mate's body
         if body ~= nil and not body:isAlive() and body:getLocalVar('SQUAD_FELL_AT') == token then
             pcall(SquadDismissMate, body)
         end
@@ -6149,13 +6158,13 @@ end
 
 xi.squad.onRaised = function(caster, target, level)
     local owner = target:getMaster()
-    local mateId = target:getLocalVar('SQUAD_ID')
+    local mateId = target:getLocalVar('SQUAD_ID') -- (mates only) a raised squad mate is called back
     if owner == nil or owner:getObjType() ~= xi.objType.PC or mateId == 0 or target:isAlive() then
         return false
     end
 
     local mate = nil
-    for _, m in ipairs(GetSquad(owner:getID()) or {}) do
+    for _, m in ipairs(GetSquad(owner:getID()) or {}) do -- (mates only) its squad record
         if m.id == mateId then
             mate = m
         end
@@ -6173,7 +6182,7 @@ xi.squad.onRaised = function(caster, target, level)
         end
 
         callMate(entity, mate)
-        local back = summonedMate(entity, mateId)
+        local back = summonedMate(entity, mateId) -- (mates only) the called mate
         if back ~= nil then
             back:setHP(math.max(1, math.floor(back:getMaxHP() * share)))
             back:setMP(0)
@@ -6313,7 +6322,7 @@ function squadFindItem(player, typed, mode, withSlot, wearable)
             -- (2026-12-03, step 2) level 3: what lies in the mates' own bags counts as owned too
             if xi.squad.bagGear and xi.squad.bagGear.on(player) then
                 pcall(function()
-                    for _, m in ipairs(GetSquad(player:getID()) or {}) do
+                    for _, m in ipairs(GetSquad(player:getID()) or {}) do -- (mates only) the mates' own bags
                         for bid in pairs(xi.squad.bagGear.candidates(player, m.id)) do
                             ids[#ids + 1] = bid
                         end
@@ -6362,7 +6371,7 @@ function squadGmSetLevel(player, squad, slotArg, jobArg, levelArg)
         return
     end
 
-    local mate = findMate(squad, tonumber(slotArg) or 0)
+    local mate = findMate(squad, tonumber(slotArg) or 0) -- (mates only) a squad mate's level
     local wanted = string.upper(tostring(jobArg or ''))
     local job = nil
     for id, name in pairs(jobNames) do
@@ -6386,7 +6395,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action ~= 'panel' and action ~= 'sheet' and not ((action == 'puppet' or action == 'food' or action == 'reward') and arg1 == 'ui') then
         print(string.format('[squad] %s: !squad %s %s %s', player:getName(), tostring(action or ''), tostring(arg1 or ''), tostring(arg2 or '')))
     end
-    local squad = GetSquad(charId)
+    local squad = GetSquad(charId) -- (mates only) the squad records the mate commands below work on; members: squad_members.lua
     action = action and string.lower(action) or nil
 
     -- (2026-12-03) !squad puppet ...: a squad Puppetmaster's automaton, its frame, head, attachments and maneuvers
@@ -6422,6 +6431,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local out = {}
         for _, member in pairs(player:getPartyWithTrusts()) do
+            -- TODO(member layer): a bot Summoner's avatar choice (SQUAD_AVATAR_<bot id>) is not read by the bot's pets (bots_pets.lua); phase 3 moves the Summoner onto a character adapter
             if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 then
                 out[member:getLocalVar('SQUAD_ID')] = member
             end
@@ -6468,11 +6478,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local okRs, rulesets = pcall(require, 'modules/custom/lua/squad_rulesets')
         if okRs and type(rulesets) == 'table' then
             -- (unified gambits) a bot player of your party the gambit engine runs is named instead of a slot
-            local memberOf = function(sq, slot)
-                return findMate(sq, slot) or (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
+            -- (2026-12-09, the member layer) a mate by slot or name, a bot of your party, or you
+            local memberOf = function()
+                return require('modules/custom/lua/squad_members').find(player, arg1)
             end
 
-            rulesets.command(player, squad, arg1, arg2, { say = say, findMate = memberOf, jobNames = jobNames })
+            rulesets.command(player, squad, arg1, arg2, { say = say, memberFor = memberOf, jobNames = jobNames })
         else
             say(player, 'Rule Sets are not available: ' .. tostring(rulesets))
         end
@@ -6509,7 +6520,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-11-25) !squad meds: the medicines each mate carries (squad_meds.lua)
     if action == 'meds' or action == 'medicine' or action == 'medicines' then
         if xi.squad.meds then
-            xi.squad.meds.command(player, GetSquad(player:getID()) or {})
+            xi.squad.meds.command(player, GetSquad(player:getID()) or {}) -- (mates only) the medicines a mate carries
         else
             say(player, 'Squad medicines are not available (squad_meds.lua did not load).')
         end
@@ -6520,7 +6531,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-03) !squad bags: how full the mates' bags are (squad_bags.lua). Only at level 3 (the world's choice in the
     -- launcher); below it the word is not known here at all, so nothing about bags shows (D15).
     if (action == 'bags' or action == 'bag') and xi.squad.bags and xi.squad.bags.worldOn() then
-        xi.squad.bags.command(player, GetSquad(player:getID()) or {}, arg1, { say = say })
+        xi.squad.bags.command(player, GetSquad(player:getID()) or {}, arg1, { say = say }) -- (mates only) the mates' bags
         return
     end
 
@@ -6528,12 +6539,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- Chat words only at level 3 (D15); the tab answers "not in this world" itself.
     if (action == 'reward' or action == 'rewards') and xi.squad.rewards then
         if arg1 == 'ui' then
-            xi.squad.rewards.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4, say)
+            xi.squad.rewards.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4, say) -- (mates only) the mates' rewards
             return
         end
 
         if xi.squad.rewards.level3() then
-            xi.squad.rewards.command(player, GetSquad(player:getID()) or {}, arg1, arg2, arg3, say)
+            xi.squad.rewards.command(player, GetSquad(player:getID()) or {}, arg1, arg2, arg3, say) -- (mates only) the mates' rewards
             return
         end
     end
@@ -6541,7 +6552,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-11-23) !squad juice: the juices each mate carries (squad_juice.lua)
     if action == 'juice' or action == 'juices' then
         if xi.squad.juice then
-            xi.squad.juice.command(player, GetSquad(player:getID()) or {})
+            xi.squad.juice.command(player, GetSquad(player:getID()) or {}) -- (mates only) the juices a mate carries
         else
             say(player, 'Squad juices are not available (squad_juice.lua did not load).')
         end
@@ -6554,8 +6565,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-04, squad bags step 6) !squad food ui <slot> [change]: the Squads menu's Food tab (squad_meals.lua M.ui;
         -- it answers "switched off" itself)
         if arg1 == 'ui' and food.meals and food.meals.ui then
-            food.meals.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4,
-                { food = food, say = say, trusts = squadTrusts(player), chooseFood = chooseFood })
+            food.meals.ui(player, GetSquad(player:getID()) or {}, arg2, arg3, arg4, -- (mates only) a mate's meals
+                { food = food, say = say, trusts = squadTrusts(player), chooseFood = chooseFood }) -- (mates only) the mates out eat
             return
         end
 
@@ -6566,15 +6577,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- !squad food <slot> [auto]: choose what that mate eats (squad_meals.lua)
         if food.meals and arg1 ~= nil and arg1 ~= '' then
-            local handled = food.meals.command(player, GetSquad(player:getID()) or {}, arg1, arg2,
-                { food = food, say = say, trusts = squadTrusts(player) })
+            local handled = food.meals.command(player, GetSquad(player:getID()) or {}, arg1, arg2, -- (mates only) a mate's meals
+                { food = food, say = say, trusts = squadTrusts(player) }) -- (mates only) the mates out eat
             if handled then
                 return
             end
         end
 
         local any = false
-        for _, trust in ipairs(squadTrusts(player)) do
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) what the mates out have eaten; bots eat by bots_party
             any = true
             local mealId, left = trust:getLocalVar('SQUAD_FOOD_ID'), trust:getLocalVar('SQUAD_FOOD_UNTIL') - GetSystemTime()
             local name
@@ -6649,7 +6660,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local mate = arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) or nil
+        local mate = arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) or nil -- (mates only) a mate's backstory
         if mate == nil then
             say(player, '!squad lore <slot> - write (or rewrite) that mate\'s backstory.')
             for _, member in ipairs(squad) do
@@ -6711,7 +6722,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             pcall(function()
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
-                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id), rsCache.store,
+                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id), rsCache.store, -- (mates only) the Squads menu panel of a mate
                     function(job) return jobNames[job] end)))
             end)
         end
@@ -6792,8 +6803,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
         for _, mate in ipairs(squad) do
             local wsList = '-'
-            for _, trust in ipairs(squadTrusts(player)) do
-                if trust:getLocalVar('SQUAD_ID') == mate.id and GetSquadWeaponSkills then
+            for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the Squads menu panel: a summoned mate's weapon skills
+                if trust:getLocalVar('SQUAD_ID') == mate.id and GetSquadWeaponSkills then -- (mates only) that mate
                     local ok, names = pcall(GetSquadWeaponSkills, trust)
                     if ok and type(names) == 'table' and #names > 0 then
                         -- the strongest last; a chat line holds about 200 characters, so the weakest are left out if needed
@@ -6822,8 +6833,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (F18, 2026-11-27) rf|<slot>|<0 off, else the MP % under which it rests in fights>|<Wake to act rules of the mate
             -- that is out, -1 when it is not out>: the menu warns when a mate out has none; an older menu ignores the line
             local wakeRules = -1
-            for _, trust in ipairs(squadTrusts(player)) do
-                if trust:getLocalVar('SQUAD_ID') == mate.id then
+            for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the Squads menu panel: a summoned mate's Wake to act rules
+                if trust:getLocalVar('SQUAD_ID') == mate.id then -- (mates only) that mate
                     wakeRules = trust:getLocalVar('SQUAD_WAKE_RULES')
                 end
             end
@@ -6908,7 +6919,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         --   squadsheet:note|<text>
         --   squadsheet:spell|<name>|<MP>   squadsheet:ability|<name>|<level>   (a called mate's; 2026-11-23)
         --   squadsheet:end
-        local mate = arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) or nil
+        local mate = arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) or nil -- (mates only) a mate's stat sheet
         if mate == nil then
             say(player, '!squad sheet <slot> - the stat sheet of one squad mate, for the squad panel.')
             return
@@ -6916,7 +6927,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local main, sub, subLevel = levelsFor(mate, nil, player)
         local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        local live               = summonedMate(player, mate.id)
+        local live               = summonedMate(player, mate.id) -- (mates only) that mate summoned
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
         local sheetRace          = mate.race
@@ -7106,7 +7117,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local slot = nil
         for s = 1, MAX_SLOTS do
-            if findMate(squad, s) == nil then
+            if findMate(squad, s) == nil then -- (mates only) a free squad slot
                 slot = s
                 break
             end
@@ -7127,8 +7138,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'debug' then
         say(player, 'Party members that are trusts (name shown / internal / squad id / job / level):')
         for _, member in pairs(player:getPartyWithTrusts()) do
-            if member:getObjType() == xi.objType.TRUST then
-                say(player, string.format('  %s / %s / SQUAD_ID %d / job %d / level %d', member:getPacketName(), member:getName(), member:getLocalVar('SQUAD_ID'), member:getMainJob(), member:getMainLvl()))
+            if member:getObjType() == xi.objType.TRUST then -- (mates only) trust debug list
+                say(player, string.format('  %s / %s / SQUAD_ID %d / job %d / level %d', member:getPacketName(), member:getName(), member:getLocalVar('SQUAD_ID'), member:getMainJob(), member:getMainLvl())) -- (mates only) trust debug list
             end
         end
 
@@ -7237,10 +7248,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                         table.concat(spellWords, ' ')))
                 else
                     player:setCharVar('SQUAD_PULLOPEN_' .. who, 2)
-                    for _, trust in ipairs(squadTrusts(player)) do
-                        if trust:getLocalVar('SQUAD_ID') == who then
-                            trust:setLocalVar('SQUAD_PULL_OPENER', 2)
-                        end
+                    -- (2026-12-09, the member layer) the puller here under that settings id: a mate or a bot
+                    local openerMember = require('modules/custom/lua/squad_members').hereById(player, who)
+                    if openerMember ~= nil then
+                        openerMember:setLocalVar('SQUAD_PULL_OPENER', 2)
                     end
                     SQUAD_CAMPX.setOpenerSpell(player, who, id)
                     say(player, id == 0 and 'The puller opens with a spell from the usual list (Elegy / Requiem for a Bard, then Dia, Bio, Poison, a tier one nuke).'
@@ -7257,10 +7268,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, 'Choose a mate as the puller first (!squad camp puller <slot>), or name one: !squad camp opener <auto|ranged|spell|provoke> <slot>.')
             elseif pick ~= nil then
                 player:setCharVar('SQUAD_PULLOPEN_' .. who, pick)
-                for _, trust in ipairs(squadTrusts(player)) do
-                    if trust:getLocalVar('SQUAD_ID') == who then
-                        trust:setLocalVar('SQUAD_PULL_OPENER', pick)
-                    end
+                -- (2026-12-09, the member layer) the puller here under that settings id: a mate or a bot
+                local pickMember = require('modules/custom/lua/squad_members').hereById(player, who)
+                if pickMember ~= nil then
+                    pickMember:setLocalVar('SQUAD_PULL_OPENER', pick)
                 end
 
                 say(player, string.format('The puller opens with: %s%s.', SQUAD_CAMPX.OPENER_NAMES[pick],
@@ -7385,6 +7396,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     names[#names + 1] = member:getName() .. ' (White Mage)'
                 end
             end
+            -- TODO(member layer): a healer bot is waited for by Others MP (squadCampWaitsFor), not by Healer MP; this list and the camp's wait name mates only
             for _, trust in ipairs(SQUAD_CAMPX.healers(player, squadTrusts(player))) do
                 names[#names + 1] = trust:getPacketName()
             end
@@ -7485,8 +7497,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, 'Camp set here (where you stand).')
             end
 
-            for _, trust in ipairs(squadTrusts(player)) do
-                if trust:getLocalVar('SQUAD_ID') == c.puller then
+            for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the mate puller stops; a bot puller is set here
+                if trust:getLocalVar('SQUAD_ID') == c.puller then -- (mates only) the mate puller
                     campStop(trust)
                 end
             end
@@ -7496,7 +7508,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 pullBot:getName(), squadCampWindowText(player), campRange(player)))
             return
         elseif who ~= 'me' and who ~= 'off' then
-            mate = findMate(squad, tonumber(who) or -1)
+            mate = findMate(squad, tonumber(who) or -1) -- (mates only) a mate puller by slot; a bot puller is the branch above
             for _, m in ipairs(squad) do
                 if mate == nil and string.lower(m.name) == who then
                     mate = m
@@ -7518,8 +7530,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'Camp set here (where you stand).')
         end
 
-        for _, trust in ipairs(squadTrusts(player)) do
-            if trust:getLocalVar('SQUAD_ID') == c.puller then
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the mate puller stops
+            if trust:getLocalVar('SQUAD_ID') == c.puller then -- (mates only) the mate puller
                 campStop(trust)
             end
         end
@@ -7590,8 +7602,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     if action == 'dismiss' and arg1 ~= nil and string.lower(arg1) ~= 'all' then
         -- one mate leaves, the others stay (needs the squad.cpp of v0.1.27: SquadDismissMate)
-        local mate = findMate(squad, tonumber(arg1) or 0)
-        local trust = mate and summonedMate(player, mate.id)
+        local mate = findMate(squad, tonumber(arg1) or 0) -- (mates only) dismissing a squad mate
+        local trust = mate and summonedMate(player, mate.id) -- (mates only) the summoned mate
         if mate == nil then
             say(player, 'No squad mate in that slot. Use !squad to list them.')
         elseif trust == nil then
@@ -7670,7 +7682,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local mate = findMate(squad, tonumber(arg1) or 0)
+        local mate = findMate(squad, tonumber(arg1) or 0) -- (mates only) calling a squad mate
         if mate == nil then
             say(player, 'No squad mate in that slot. Use !squad to list them.')
             return
@@ -7690,10 +7702,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     -- (the block keeps its local out of this function's count: squad.lua is at the local limit)
     if
-        action == 'reapply' and arg1 ~= nil and findMate(squad, tonumber(arg1) or 0) == nil
+        action == 'reapply' and arg1 ~= nil
     then
-        local rec = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
-        if rec ~= nil then
+        -- (the member layer) a bot of your party or you; a mate by its slot takes the re-call below
+        local rec = require('modules/custom/lua/squad_members').find(player, arg1)
+        if rec ~= nil and require('modules/custom/lua/squad_members').kindOf(rec) ~= 'mate' then
             -- (2026-12-09, the member layer) a bot's rules go in again at once; you take them at your next check
             say(player, string.format('%s takes the new settings %s.', rec.name, require('modules/custom/lua/squad_members').rebuild(player, rec)))
             return
@@ -7706,7 +7719,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- used here. A mate an add-on owns is never touched. A second request for the same mate while its re-call is
         -- under way is refused, so two re-calls can never overlap.
         if arg1 ~= nil and arg1 ~= '' and string.lower(tostring(arg1)) ~= 'all' then
-            local one = findMate(squad, tonumber(arg1) or 0)
+            local one = findMate(squad, tonumber(arg1) or 0) -- (mates only) re-calling a squad mate; bots and you: the block above
             if one == nil then
                 say(player, 'No squad mate in that slot. Use !squad to list them.')
                 return
@@ -7718,7 +7731,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 return
             end
 
-            local oneTrust = summonedMate(player, one.id)
+            local oneTrust = summonedMate(player, one.id) -- (mates only) the summoned mate
             if oneTrust == nil then
                 say(player, string.format('%s is not out: its settings apply when it is called.', one.name))
                 return
@@ -7755,7 +7768,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if isSummoned(player, mate.id) then
                 local addonOk, addonOwned = false, false
                 if type(rawget(_G, 'ADDON_OWNER')) == 'table' and type(ADDON_OWNER.owns) == 'function' then
-                    addonOk, addonOwned = pcall(ADDON_OWNER.owns, player, summonedMate(player, mate.id))
+                    addonOk, addonOwned = pcall(ADDON_OWNER.owns, player, summonedMate(player, mate.id)) -- (mates only) add-on owned mates
                 end
                 if addonOk and addonOwned == true then
                     addonSkipped[#addonSkipped + 1] = mate
@@ -7774,7 +7787,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
             local addonKept = {}
             for _, mate in ipairs(out) do
-                local addonTrust = summonedMate(player, mate.id)
+                local addonTrust = summonedMate(player, mate.id) -- (mates only) the summoned mate is sent off
                 if addonTrust ~= nil and SquadDismissMate ~= nil and SquadDismissMate(addonTrust) then addonKept[#addonKept + 1] = mate end
             end
             out = addonKept
@@ -7902,6 +7915,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- Everything below works on one slot: !squad <action> <slot> ...
     if action == 'diag' then
         -- what each mate out is doing right now (for bug reports): engaged, AI state, target, effects
+        -- TODO(member layer): a bot's AI state lives in bots.lua; this diagnostic lists squad mates only
         for _, trust in ipairs(squadTrusts(player)) do
             local ok, line = pcall(function()
                 local t = trust:getTarget()
@@ -7958,7 +7972,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local code, seen = '', {}
         for _, w in ipairs(words) do
             local slot = tonumber(w)
-            if slot and slot >= 1 and slot <= 9 and findMate(squad, slot) and not seen[slot] then
+            if slot and slot >= 1 and slot <= 9 and findMate(squad, slot) and not seen[slot] then -- (mates only) the call order of squad slots
                 seen[slot] = true
                 code = code .. slot
             end
@@ -8042,7 +8056,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if wanted == 'on' or wanted == '1' then
             player:setCharVar('SQUAD_AUTOEQUIP', 1)
             local total = 0
-            for _, m in ipairs(GetSquad(player:getID()) or {}) do
+            for _, m in ipairs(GetSquad(player:getID()) or {}) do -- (mates only) mate auto-equip
                 local ok, n = pcall(squadAutoEquip, player, m)
                 total = total + ((ok and n) or 0)
             end
@@ -8056,7 +8070,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- itself stays as it is, so with it off the pieces are yours to change by hand afterwards.
             local only = tonumber(arg2)
             local total, mates = 0, 0
-            for _, m in ipairs(GetSquad(player:getID()) or {}) do
+            for _, m in ipairs(GetSquad(player:getID()) or {}) do -- (mates only) mate auto-equip
                 if only == nil or m.slot == only then
                     mates = mates + 1
                     local ok, n = pcall(squadAutoEquip, player, m)
@@ -8168,7 +8182,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     if action == 'pose' and player:getGMLevel() > 0 then
         -- (GM test: which animation id shows a sitting mate in the game client, e.g. 33 healing, 47 sit)
         local id = tonumber(arg1) or 0
-        for _, trust in ipairs(squadTrusts(player)) do
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) GM test of a trust's animation
             trust:setAnimation(id)
         end
         say(player, 'Squad mates set to animation ' .. id .. ' (0 stands them up).')
@@ -8190,7 +8204,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local mode = xi.emoteMode and xi.emoteMode.MOTION or 2
         local n = 0
-        for _, trust in ipairs(squadTrusts(player)) do
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) GM test of a trust's emote
             local ok = pcall(function() trust:sendEmote(nil, id, mode, false) end)
             n = n + (ok and 1 or 0)
         end
@@ -8203,7 +8217,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- squadpanel: line; a mate sitting right now is said again.
         local on = string.lower(arg1 or 'on') ~= 'off'
         player:setLocalVar('SQUAD_RESTPOSE', on and 1 or 0)
-        for _, trust in ipairs(squadTrusts(player)) do
+        for _, trust in ipairs(squadTrusts(player)) do -- (mates only) the mates' scripted rest lines; bots /heal for real
             trust:setLocalVar('SQUAD_REST_SHOWN', 0)
         end
 
@@ -8225,7 +8239,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    local mate = findMate(squad, tonumber(arg1) or 0)
+    local mate = findMate(squad, tonumber(arg1) or 0) -- (mates only) the slot actions below are for squad mates; bots and you take BOT_ACTIONS just below
     -- (unified gambits, 2026-12-05) a bot player of your party that the gambit engine runs takes these settings by its name, as a
     -- squad mate does (stored under its character id; its rules are built again by itself: bots_party.lua)
     if mate == nil and xi.squad.BOT_ACTIONS[action or ''] then
@@ -8988,10 +9002,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local value = said == 'off' and 0 or math.floor(n)
         player:setCharVar('SQUAD_RESTFIGHT_' .. mate.id, value)
-        local live = summonedMate(player, mate.id)
+        -- (2026-12-09, the member layer) a mate or a bot here takes it at once (bots.lua fightPause reads the same local var)
+        local live = require('modules/custom/lua/squad_members').entity(player, mate)
         if live ~= nil then
             live:setLocalVar('SQUAD_RESTFIGHT', value)
-            if value == 0 and SQUAD_F18 and SQUAD_F18.stop then
+            -- (only a mate sits by SQUAD_F18; a bot or you /heal for real)
+            if
+                value == 0 and
+                SQUAD_F18 and
+                SQUAD_F18.stop and
+                require('modules/custom/lua/squad_members').kindOf(mate) == 'mate'
+            then
                 SQUAD_F18.stop(live, 'turned off', false)
             end
         end
@@ -9018,7 +9039,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         player:setCharVar('SQUAD_AUTOATK_' .. mate.id, choice)
-        local live = summonedMate(player, mate.id)
+        -- TODO(member layer): a bot does not take !squad autoattack (not in BOT_ACTIONS; bots.lua does not read SQUAD_AUTOATK_<id>)
+        local live = require('modules/custom/lua/squad_members').entity(player, mate)
         if live ~= nil then
             live:setAutoAttackEnabled(SQUAD_SWITCHES.autoAttack(choice, live:getMainJob()))
         end
@@ -9048,7 +9070,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 words[player:getCharVar('SQUAD_POS_' .. mate.id)] or 'normal'))
             -- (2026-11-25) what a mate that is out does right now (local vars SQUAD_POS_STATE / SQUAD_POS_ARC, set by the
             -- trust controller each fight tick; squad_position.h State)
-            local liveNow = summonedMate(player, mate.id)
+            -- (the member layer) a mate or a bot here: both keep SQUAD_POS_STATE / SQUAD_POS_ARC only when the engine places them
+            local liveNow = require('modules/custom/lua/squad_members').entity(player, mate)
             if liveNow ~= nil and player:getCharVar('SQUAD_POS_' .. mate.id) ~= 0 then
                 local st = liveNow:isEngaged() and liveNow:getLocalVar('SQUAD_POS_STATE') or 0
                 local now = ({
@@ -9066,7 +9089,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         player:setCharVar('SQUAD_POS_' .. mate.id, choice)
-        local live = summonedMate(player, mate.id)
+        -- (2026-12-09, the member layer) a mate or a bot here takes it at once (bots.lua reads SQUAD_POSITION)
+        local live = require('modules/custom/lua/squad_members').entity(player, mate)
         if live ~= nil then
             live:setLocalVar('SQUAD_POSITION', choice)
         end
@@ -9192,7 +9216,7 @@ local function starterGearForPlayer(player)
 end
 
 local function starterGearForSquad(player)
-    local squad = GetSquad(player:getID())
+    local squad = GetSquad(player:getID()) -- (mates only) starter gear for squad mates
     if #squad == 0 then
         say(player, 'You have no squad mates yet. Try: !squad new Bob WAR')
         return
@@ -10026,16 +10050,19 @@ end
 local function squadSpawn(mob)
     -- (2026-11-25) the position the player chose for this mate (!squad position), for every job, also one without rules
     local posMaster = mob:getMaster()
-    if posMaster ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 then
-        mob:setLocalVar('SQUAD_POSITION', posMaster:getCharVar('SQUAD_POS_' .. mob:getLocalVar('SQUAD_ID')))
-        mob:setLocalVar('SQUAD_RESTFIGHT', posMaster:getCharVar('SQUAD_RESTFIGHT_' .. mob:getLocalVar('SQUAD_ID'))) -- (F18)
+    -- (2026-12-09, the member layer) the id its settings live under: a mate's mate id, or the stand-in's member id for a bot
+    -- or you (gambits_member.lua M.proxy)
+    local memberId = require('modules/custom/lua/squad_members').settingsId(posMaster, mob)
+    if posMaster ~= nil and memberId ~= 0 then
+        mob:setLocalVar('SQUAD_POSITION', posMaster:getCharVar('SQUAD_POS_' .. memberId))
+        mob:setLocalVar('SQUAD_RESTFIGHT', posMaster:getCharVar('SQUAD_RESTFIGHT_' .. memberId)) -- (F18)
     end
 
     local main = jobs[mob:getMainJob()]
     if main == nil then
         -- SQUAD_SEAM v1 (spawn_norules): a job Squads has no rules for (SCH, DNC, RUN, GEO ...) is still marked owned when an add-on owns the mate
         local addonMasterNoRules = mob:getMaster()
-        if addonMasterNoRules ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 and (addonMasterNoRules:getCharVar('ADDON_OWN_' .. mob:getLocalVar('SQUAD_ID')) or 0) > 0 then
+        if addonMasterNoRules ~= nil and memberId ~= 0 and (addonMasterNoRules:getCharVar('ADDON_OWN_' .. memberId) or 0) > 0 then
             mob:setLocalVar('ADDON_OWNED', 1)
             return true
         end
@@ -10045,7 +10072,7 @@ local function squadSpawn(mob)
 
     -- SQUAD_SEAM v1 (spawn): an add-on owns this mate (charvar ADDON_OWN_<slot> > 0 on its master): Squads builds nothing for it
     local addonMaster = mob:getMaster()
-    if addonMaster ~= nil and mob:getLocalVar('SQUAD_ID') ~= 0 and (addonMaster:getCharVar('ADDON_OWN_' .. mob:getLocalVar('SQUAD_ID')) or 0) > 0 then
+    if addonMaster ~= nil and memberId ~= 0 and (addonMaster:getCharVar('ADDON_OWN_' .. memberId) or 0) > 0 then
         mob:setLocalVar('ADDON_OWNED', 1)
         return true
     end
@@ -10160,7 +10187,7 @@ local function squadSpawn(mob)
     -- job, on, off), not of a Rule Set, and it only decides the swings. It never moves the mate: where it stands is its
     -- Range (!squad range, below) and nothing else. The job stances no longer switch auto-attack off themselves.
     local attackMaster = mob:getMaster()
-    local attackChoice = attackMaster and attackMaster:getCharVar('SQUAD_AUTOATK_' .. mob:getLocalVar('SQUAD_ID')) or 0
+    local attackChoice = attackMaster and attackMaster:getCharVar('SQUAD_AUTOATK_' .. memberId) or 0
     if not SQUAD_SWITCHES.autoAttack(attackChoice, mob:getMainJob()) then
         mob:setAutoAttackEnabled(false)
     end
@@ -10172,7 +10199,7 @@ local function squadSpawn(mob)
     -- Engage delay the player chose for this mate (!squad delay), in ms for trust_controller.cpp
     local delayMaster = mob:getMaster()
     if delayMaster then
-        mob:setLocalVar('SQUAD_ENGAGE_DELAY', SQUAD_DELAY.secs(delayMaster, mob:getLocalVar('SQUAD_ID'), mob:getMainJob()) * 1000)
+        mob:setLocalVar('SQUAD_ENGAGE_DELAY', SQUAD_DELAY.secs(delayMaster, memberId, mob:getMainJob()) * 1000)
     end
 
     -- (2026-11-25, Frost, Norrec: a Ranger set to mid or far range shot once and then never again) A squad mate is a
@@ -10184,7 +10211,7 @@ local function squadSpawn(mob)
     -- Combat distance the player chose for this mate (!squad range): 1 melee, 2 mid, 3 far, 4 close, 5 near, 6 long; 0 = its
     -- job's own (SQUAD_RANGE_SPEC)
     local rangeMaster = mob:getMaster()
-    local rangeChoice = rangeMaster and rangeMaster:getCharVar('SQUAD_RANGE_' .. mob:getLocalVar('SQUAD_ID')) or 0
+    local rangeChoice = rangeMaster and rangeMaster:getCharVar('SQUAD_RANGE_' .. memberId) or 0
     local rangeYalms = SQUAD_RANGE_SPEC.yalms[rangeChoice]
     if rangeYalms ~= nil then
         -- (2026-11-23, Jaymz: 6 and 12 yalms still ate every AoE) mid 15 and far 20 yalms: out of most area attacks,
@@ -10245,7 +10272,7 @@ for _, name in ipairs(templates) do
     local base = 'xi.actions.spells.trust.' .. name
 
     m:addOverride(base .. '.onMobSpawn', function(mob)
-        if mob:getLocalVar('SQUAD_ID') > 0 then
+        if mob:getLocalVar('SQUAD_ID') > 0 then -- (mates only) the trust spawn of a squad mate
             local master = mob:getMaster()
             if master ~= nil then
                 mob:setLocalVar('MASTER_ID', master:getID())
@@ -10258,7 +10285,7 @@ for _, name in ipairs(templates) do
             -- (2026-11-24) a job Squads has no rules for: the trust's own rules run, never a Rule Set (the menu's Rules line)
             if master ~= nil then
                 pcall(function()
-                    require('modules/custom/lua/squad_rulesets').markLive(mob, master, mob:getLocalVar('SQUAD_ID'), mob:getMainJob(),
+                    require('modules/custom/lua/squad_rulesets').markLive(mob, master, mob:getLocalVar('SQUAD_ID'), mob:getMainJob(), -- (mates only) the trust spawn of a squad mate
                         nil, 4, 0)
                 end)
             end
@@ -10269,7 +10296,7 @@ for _, name in ipairs(templates) do
 
     -- Squad mates use their own lines instead of the template trust's speeches
     m:addOverride(base .. '.onMobDespawn', function(mob)
-        if mob:getLocalVar('SQUAD_ID') == 0 then
+        if mob:getLocalVar('SQUAD_ID') == 0 then -- (mates only) a squad mate trust's despawn
             super(mob)
         elseif dialogue.speakOnDespawn then
             speakFromMob(mob, 'despawn')
@@ -10277,11 +10304,11 @@ for _, name in ipairs(templates) do
     end)
 
     m:addOverride(base .. '.onMobDeath', function(mob)
-        if mob:getLocalVar('SQUAD_ID') ~= 0 and xi.squad.onMateFell and (tonumber(xi.settings.main.SQUAD_MATES_RAISABLE) or 0) == 1 then
+        if mob:getLocalVar('SQUAD_ID') ~= 0 and xi.squad.onMateFell and (tonumber(xi.settings.main.SQUAD_MATES_RAISABLE) or 0) == 1 then -- (mates only) a squad mate trust's death
             pcall(xi.squad.onMateFell, mob) -- (the body waits for a Raise)
         end
 
-        if mob:getLocalVar('SQUAD_ID') == 0 then
+        if mob:getLocalVar('SQUAD_ID') == 0 then -- (mates only) a squad mate trust's death
             super(mob)
         elseif dialogue.speakOnDeath then
             local okPack, saidPack = false, false
@@ -10310,7 +10337,7 @@ m:addOverride('xi.job_utils.ninja.useMijinGakure', function(player, target, abil
 end)
 
 m:addOverride('xi.trust.message', function(mob, messageOffset)
-    if mob:getLocalVar('SQUAD_ID') > 0 then
+    if mob:getLocalVar('SQUAD_ID') > 0 then -- (mates only) trust speech of a squad mate
         return
     end
 
@@ -10318,7 +10345,7 @@ m:addOverride('xi.trust.message', function(mob, messageOffset)
 end)
 
 m:addOverride('xi.trust.teamworkMessage', function(mob, teamworkMessages)
-    if mob:getLocalVar('SQUAD_ID') > 0 then
+    if mob:getLocalVar('SQUAD_ID') > 0 then -- (mates only) trust speech of a squad mate
         return
     end
 
@@ -10478,7 +10505,7 @@ grantSquadExp = function(master, mate, squadId, gain)
     if outcome.gained > 0 then
         local name = mate:getPacketName()
         master:printToPlayer(string.format('%s reaches level %d!', name, outcome.level))
-        if mate:getObjType() == xi.objType.TRUST then
+        if mate:getObjType() == xi.objType.TRUST then -- (mates only) a squad mate's level up
             mate:setLocalVar('SQUAD_RELEVEL', outcome.level) -- (resyncSquad calls them back at it once the fight is over)
             mate:setLocalVar('SQUAD_OWN', outcome.level)
         end
@@ -10545,7 +10572,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             end
 
             local blus = {}
-            for _, trust in ipairs(squadTrusts(player)) do
+            for _, trust in ipairs(squadTrusts(player)) do -- (mates only) squad mate Blue Mages learn
                 if trust:isAlive() and trust:getMainJob() == xi.job.BLU then
                     blus[#blus + 1] = trust
                 end
@@ -10593,7 +10620,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
                 end
 
                 local back = {}
-                for _, mate in ipairs(orderedSquad(entity, GetSquad(entity:getID()))) do
+                for _, mate in ipairs(orderedSquad(entity, GetSquad(entity:getID()))) do -- (mates only) squad mates called back after a raise
                     local at = seenNow[mate.id]
                     if at ~= nil and at >= diedAt - 90 then
                         back[#back + 1] = mate
@@ -10655,7 +10682,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     zoneOut[player:getID()] = nil
     local now = os.time()
     local back = {}
-    for _, mate in ipairs(orderedSquad(player, GetSquad(player:getID()))) do
+    for _, mate in ipairs(orderedSquad(player, GetSquad(player:getID()))) do -- (mates only) squad mates called back after zoning
         local at = seen[mate.id]
         if at ~= nil and (seen.mh or now - at <= 60) then
             back[#back + 1] = mate
@@ -10677,6 +10704,7 @@ end)
 -- primary target): squad_summoner.lua starts the recast only now, so a pact that never went costs neither MP nor time
 m:addOverride('xi.job_utils.summoner.onUseBloodPact', function(target, pet, petskill, summoner, action)
     local result = super(target, pet, petskill, summoner, action)
+    -- TODO(member layer): a bot Summoner's pact recast (squad_summoner on a character adapter, phase 3)
     if summoner ~= nil and summoner:getObjType() == xi.objType.TRUST and summoner:getLocalVar('SQUAD_ID') > 0
         and target ~= nil and action ~= nil and target:getID() == action:getPrimaryTargetID()
         and xi.squad.summoner and type(xi.squad.summoner.onPactDone) == 'function' then
@@ -10727,8 +10755,8 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         local camp = camps[member:getID()]
         local pullerId = camp and camp.zone == mob:getZoneID() and (camp.puller or 0) or 0
         for _, mate in pairs(member:getPartyWithTrusts()) do
-            if mate:getObjType() == xi.objType.TRUST then
-                local squadId = mate:getLocalVar('SQUAD_ID')
+            if mate:getObjType() == xi.objType.TRUST then -- (mates only) squad mates' exp share
+                local squadId = mate:getLocalVar('SQUAD_ID') -- (mates only) the mate's exp record
                 if
                     squadId > 0 and
                     mate:isAlive() and
@@ -10789,8 +10817,8 @@ end)
 local function activeMates(master)
     local out = {}
     for _, mate in pairs(master:getPartyWithTrusts()) do
-        if mate:getObjType() == xi.objType.TRUST then
-            local squadId = mate:getLocalVar('SQUAD_ID')
+        if mate:getObjType() == xi.objType.TRUST then -- (mates only) squad mates' page exp
+            local squadId = mate:getLocalVar('SQUAD_ID') -- (mates only) the mate's exp record
             if squadId > 0 and mate:isAlive() and mate:getZoneID() == master:getZoneID() and xi.squad.pays(master, mate) then
                 table.insert(out, { mate = mate, squadId = squadId })
             end

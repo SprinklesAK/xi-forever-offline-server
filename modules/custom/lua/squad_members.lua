@@ -16,6 +16,9 @@
 --   members.present(player)            { { rec = rec, entity = entity }, ... } for every member here
 --   members.engineOn(entity)           true while the gambit engine runs it (a summoned mate always)
 --   members.isSquadMember(entity)      plays by the squad's rules: a squad mate or an engine-run bot (never a player)
+--   members.settingsId(player, entity) the id its settings live under (mate id, bot character id, MEMBER_ID_ME), else 0
+--   members.here(player, opts)         the members here as entities (no database read): mates, bots, you with opts.me
+--   members.hereById(player, id, opts) the member here whose settings live under id, else nil
 --   members.whenApplied(player, rec)   when a changed setting reaches it, in words ('now', 'when it is called again' ...)
 --   members.rebuild(player, rec)       a changed setting reaches it at once where it can (a bot: now); returns the words
 -----------------------------------
@@ -168,6 +171,94 @@ function members.isSquadMember(entity)
     end)
 
     return ok and yes == true
+end
+
+-- (2026-12-09) the id the member's settings live under (SQUAD_POS_<id>, SQUAD_RANGE_<id> ...): a mate's mate id (a trust,
+-- or the rule build's stand-in for a bot or you, which answers SQUAD_ID with the member id: gambits_member.lua M.proxy), the
+-- player's MEMBER_ID_ME, a bot's character id; 0 for anyone else (a trust that is no squad mate)
+function members.settingsId(player, entity)
+    local ok, id = pcall(function()
+        return entity:getLocalVar('SQUAD_ID')
+    end)
+
+    if ok and (id or 0) ~= 0 then
+        return id
+    end
+
+    if player ~= nil and entity:getID() == player:getID() then
+        return xi.squad.MEMBER_ID_ME or 0
+    end
+
+    if
+        entity:getObjType() == xi.objType.PC and
+        BotIsBot ~= nil and
+        BotIsBot(entity:getID())
+    then
+        return entity:getID()
+    end
+
+    return 0
+end
+
+-- (2026-12-09) the members here, as entities, without reading the squad from the database (for ticks and loops): your
+-- own squad mates that are out (co-op: only yours, xi.squad.mine), then the bots of your party in your zone, then you
+-- when opts.me. opts.alive leaves out the fallen.
+function members.here(player, opts)
+    opts = opts or {}
+    local out = {}
+    local bots = {}
+    local okP, party = pcall(function()
+        return player:getPartyWithTrusts()
+    end)
+
+    for _, member in pairs((okP and type(party) == 'table') and party or {}) do
+        local okK, kind = pcall(function()
+            if member:getObjType() == xi.objType.TRUST then
+                local own = member:getLocalVar('SQUAD_ID') > 0 and
+                    (type(xi.squad.mine) ~= 'function' or xi.squad.mine(player, member))
+                return own and 'mate' or nil
+            end
+
+            if
+                member:getID() ~= player:getID() and
+                BotIsBot ~= nil and
+                BotIsBot(member:getID()) and
+                member:getZoneID() == player:getZoneID()
+            then
+                return 'bot'
+            end
+
+            return nil
+        end)
+
+        local alive = not opts.alive or member:isAlive()
+        if okK and kind == 'mate' and alive then
+            out[#out + 1] = member
+        elseif okK and kind == 'bot' and alive then
+            bots[#bots + 1] = member
+        end
+    end
+
+    for _, bot in ipairs(bots) do
+        out[#out + 1] = bot
+    end
+
+    if opts.me and (not opts.alive or player:isAlive()) then
+        out[#out + 1] = player
+    end
+
+    return out
+end
+
+-- (2026-12-09) the member here whose settings live under this id (members.settingsId), else nil
+function members.hereById(player, id, opts)
+    for _, entity in ipairs(members.here(player, opts)) do
+        if members.settingsId(player, entity) == id then
+            return entity
+        end
+    end
+
+    return nil
 end
 
 -- when a changed setting reaches the member, as words for the chat and the editor
