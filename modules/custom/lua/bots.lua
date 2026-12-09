@@ -3741,7 +3741,8 @@ local function spellRequestWords(player, text)
     end
 
     if not caster then
-        -- only a bot you named answers "can't"; a general request nobody can do stays quiet
+        -- only a bot you named answers "can't"; a general request nobody can do stays quiet (in the log it is not)
+        requestLog('%s asks %s: no bot can (%s)', player:getName(), spellName, why or 'unknown')
         if asked then
             local line = ({ job = "can't cast " .. spellName .. ' on this job', mp = 'not enough mp for that',
                             recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'unknown']
