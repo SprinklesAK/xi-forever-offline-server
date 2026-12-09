@@ -137,6 +137,26 @@ public:
         return battleutils::PlaysBySquadRules(m_PTrust); // (a squad mate; the one companion test, 2026-12-09)
     }
 
+    auto OutOfPlace() const -> bool override
+    {
+        return Controller()->IsOutOfPlace();
+    }
+
+    auto CampCentre() const -> std::optional<position_t> override
+    {
+        if (m_PTrust->GetLocalVar("SQUAD_ID") == 0)
+        {
+            return std::nullopt; // (other trusts never hold a camp)
+        }
+
+        return CampCentreOf(m_PTrust);
+    }
+
+    auto Resting() const -> bool override
+    {
+        return m_PTrust->GetLocalVar("SQUAD_ID") != 0 && m_PTrust->GetLocalVar("SQUAD_REST_FIGHT_ON") != 0;
+    }
+
 private:
     // (looked up on each call, as the engine did: the container is made inside the controller's constructor)
     auto Controller() const -> CTrustController*
@@ -196,6 +216,25 @@ void TraceRefusal(const CBattleEntity* POwner, const char* kind, const uint32 id
         return PTarget->getName();
     }();
     ShowInfo(fmt::format("[gambit] {} {} {} -> {} skipped: {}", POwner->getName(), kind, id, name, why));
+}
+
+auto CampCentreOf(const CBaseEntity* PMember) -> std::optional<position_t>
+{
+    if (PMember == nullptr || PMember->GetLocalVar("SQUAD_CAMP") == 0)
+    {
+        return std::nullopt;
+    }
+
+    const auto decode = [](const uint32 value)
+    {
+        return static_cast<float>(static_cast<int64>(value) - 10000000) / 100.0f;
+    };
+
+    position_t camp = PMember->loc.p;
+    camp.x          = decode(PMember->GetLocalVar("SQUAD_CAMP_X"));
+    camp.y          = decode(PMember->GetLocalVar("SQUAD_CAMP_Y"));
+    camp.z          = decode(PMember->GetLocalVar("SQUAD_CAMP_Z"));
+    return camp;
 }
 
 auto MakeTrustHost(CTrustEntity* PTrust) -> std::unique_ptr<IGambitsHost>

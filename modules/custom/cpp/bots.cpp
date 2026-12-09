@@ -171,6 +171,7 @@ struct Bot
     bool                        standWaitLogged = false;
     float                       moveCounter = 0.0f;
     timer::time_point           retryAt = {};
+    bool                        walkPublished = false; // (publishWalk) GAMBIT_WALK_* say it walks
 };
 
 // Never freed on purpose: at server exit the zones are gone before static objects are destroyed, and a bot
@@ -993,6 +994,44 @@ void stepMovement(Bot* b, float dt)
     }
 }
 
+// (2026-12-09, unification phase 4) what the gambit engine asks of a walking bot (gambit_char_controller.cpp CharHost: IsFollowingPath,
+// OutOfPlace), on the bot's local vars: GAMBIT_WALK_LEFT = yalms * 100 + 1 still to walk (0 standing), GAMBIT_WALK_MOB = 1 while it
+// closes on a monster. Written only when it walks or just stopped.
+void publishWalk(Bot* b)
+{
+    const bool walking = b->online && !b->zoning && !b->path.empty() && b->pathIdx < b->path.size();
+    if (!walking && !b->walkPublished)
+    {
+        return;
+    }
+
+    CCharEntity* PChar = charOf(b);
+    if (!PChar)
+    {
+        b->walkPublished = false;
+        return;
+    }
+
+    uint32 left = 0;
+    uint32 mob  = 0;
+    if (walking)
+    {
+        left = static_cast<uint32>(distance(PChar->loc.p, b->path.back()) * 100.0f) + 1;
+        if (b->followId != 0)
+        {
+            const CBaseEntity* PTarget = PChar->GetEntity(b->followTarg);
+            if (PTarget && PTarget->objtype == TYPE_MOB)
+            {
+                mob = 1;
+            }
+        }
+    }
+
+    PChar->SetLocalVar("GAMBIT_WALK_LEFT", left);
+    PChar->SetLocalVar("GAMBIT_WALK_MOB", mob);
+    b->walkPublished = walking;
+}
+
 // Walking bots are stepped on their own timer, ten times a second, instead of from the zone logic tick (400 ms).
 // The client draws exactly the positions it is sent, so small steps at a client's rate are what makes a bot run.
 void stepWalkingBots()
@@ -1009,6 +1048,8 @@ void stepWalkingBots()
         {
             stepMovement(b.get(), dt);
         }
+
+        publishWalk(b.get());
     }    }
 
 }

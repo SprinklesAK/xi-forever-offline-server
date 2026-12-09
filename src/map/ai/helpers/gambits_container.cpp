@@ -29,6 +29,7 @@
 #include "squad_reaction.h"
 #include "squad_party_role.h"
 #include "squad_roll_pick.h"
+#include "gambits_stepin.h"
 #include "squad_threat.h"
 #include "squad_tp_rule.h"
 #include "trust_enmity_target.h"
@@ -724,7 +725,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust, then the next gambit") on its way to its
         // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
-        if (OutOfPlace && companion && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
+        if (m_Host->OutOfPlace() && companion && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
         {
             continue;
         }
@@ -3971,16 +3972,76 @@ auto CGambitsContainer::BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<S
 // as value x 100 + 10000000; the reach is trust_controller.cpp's CampFightRadius, 20 yalms, plus the monster's hitbox)
 auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> bool
 {
-    if (PEntity == nullptr || !m_Host->SquadRules() || POwner->GetLocalVar("SQUAD_CAMP") == 0)
+    // (2026-12-09, unification phase 4) the camp its host says it holds: a squad mate's or a bot's (squad.lua campApply)
+    const auto camp = m_Host->CampCentre();
+    if (PEntity == nullptr || !camp.has_value())
     {
         return true;
     }
 
-    const auto decode = [](const uint32 v) { return (static_cast<float>(v) - 10000000.0f) / 100.0f; };
-    position_t camp   = POwner->loc.p;
-    camp.x            = decode(POwner->GetLocalVar("SQUAD_CAMP_X"));
-    camp.z            = decode(POwner->GetLocalVar("SQUAD_CAMP_Z"));
-    return distance(camp, PEntity->loc.p, true) <= 20.0f + PEntity->modelHitboxSize;
+    return distance(camp.value(), PEntity->loc.p, true) <= 20.0f + PEntity->modelHitboxSize;
+}
+
+auto CGambitsContainer::MasterStill(const timer::time_point tick) -> bool
+{
+    const auto* PMaster = Master();
+    if (PMaster == nullptr)
+    {
+        return true;
+    }
+
+    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f || PMaster->loc.zone == nullptr)
+    {
+        m_MasterStillPos   = PMaster->loc.p;
+        m_MasterStillSince = tick;
+        return false;
+    }
+
+    return tick - m_MasterStillSince >= gambits::stepin::MasterStill;
+}
+
+auto CGambitsContainer::WakeTargetNow() const -> CBattleEntity*
+{
+    auto* PMaster = Master();
+    if (PMaster == nullptr)
+    {
+        return nullptr;
+    }
+
+    CBattleEntity* PWake = nullptr;
+    if (PMaster->PAI->IsEngaged())
+    {
+        PWake = PMaster->GetBattleTarget();
+    }
+
+    // (a bot at a camp too since 2026-12-09: before, only a squad mate looked at the camp's focus)
+    if (const auto camp = m_Host->CampCentre(); PWake == nullptr && camp.has_value())
+    {
+        PWake = CTrustController::CampFocus(PMaster, camp.value());
+    }
+
+    if (PWake == nullptr)
+    {
+        const auto foes = CTrustController::PartyFoes(PMaster, POwner->loc.p, squad::threat::FightOnRadius);
+        if (!foes.empty())
+        {
+            PWake = foes.front();
+        }
+    }
+
+    if (PWake == nullptr || !PWake->isAlive())
+    {
+        return nullptr;
+    }
+
+    return PWake;
+}
+
+auto CGambitsContainer::WakeTick(const timer::time_point tick) -> Task<void>
+{
+    WakeTarget = WakeTargetNow();
+    co_await Tick(tick, false, true);
+    WakeTarget = nullptr;
 }
 
 auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds) -> std::vector<CBattleEntity*>

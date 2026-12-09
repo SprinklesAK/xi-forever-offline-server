@@ -57,12 +57,14 @@ check(has(trustC, 'const bool fightBegan = radius <= 0.0f'), 'D3: a step-in unde
 check(has(trustC, 'return gambits::reach::SquadAreaSpellRadius(true, true, false, false'), 'D3: out of a fight, the gather uses the 20-yalm area')
 
 -- D5 ------------------------------------------------------------------------------------------------------------------
-check(has(gambH, 'bool OutOfPlace = false;'), 'D5: the gate flag')
-check(has(gambC, 'if (OutOfPlace && companion && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))'), 'D5: only support rules while out of place')
-check(has(trustC, 'm_GambitsContainer->OutOfPlace = false;') and has(trustC, 'm_GambitsContainer->OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking'),
+-- (2026-12-09, unification phase 4) out of place is a host fact (IGambitsHost::OutOfPlace): a mate's from its controller
+local hostH = readAll(SERVER .. '/src/map/ai/helpers/gambits_host.h')
+check(has(hostH, 'virtual auto OutOfPlace() const -> bool = 0;') and has(trustH, 'return m_OutOfPlace;'), 'D5: the gate flag')
+check(has(gambC, 'if (m_Host->OutOfPlace() && companion && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))'), 'D5: only support rules while out of place')
+check(has(trustC, 'm_OutOfPlace = false;') and has(trustC, 'm_OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking'),
     'D5: set each combat tick, reset first')
-check(has(trustC, 'trustDistance != TRUST_MOVEMENT_TYPE::MELEE') and has(trustH, 'OutOfPlaceYalms = { 3.0f }'), 'D5: melee mates are never held; 3-yalm threshold')
-local gateAt, declumpAt = trustC:find('m_GambitsContainer->OutOfPlace = PTrust', 1, true), trustC:find('Declump(PMaster, PTarget);', 1, true)
+check(has(trustC, 'trustDistance != TRUST_MOVEMENT_TYPE::MELEE') and has(hostH, 'constexpr float OutOfPlaceYalms = 3.0f;'), 'D5: melee mates are never held; 3-yalm threshold')
+local gateAt, declumpAt = trustC:find('m_OutOfPlace = PTrust', 1, true), trustC:find('Declump(PMaster, PTarget);', 1, true)
 check(gateAt ~= nil and declumpAt ~= nil and gateAt < declumpAt, 'D5: taken before the declump (its sidesteps never count)')
 check(has(trustC, '(squadMate && tooClose) ? std::chrono::milliseconds(1000) : std::chrono::milliseconds(3000)'), 'D5: back out after 1 s, drifting out keeps 3 s')
 check(has(trustC, 'if (AttackedByAnyFoe(POwner, PTarget))'), 'D4 dropped: a mate with a monster on it still stands still')

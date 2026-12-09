@@ -75,6 +75,4 @@ private:
     uint32                                      m_LeaderId{ 0 };
     bool                                        m_Enabled{ true };
     timer::time_point                           m_PausedUntil{};
-    position_t                                  m_MasterStillPos{};   // where its player last stood still
-    timer::time_point                           m_MasterStillSince{}; // ...and since when
 };

@@ -27,6 +27,7 @@
 #include "mob_controller.h"
 #include "trust_hold.h"
 
+#include "ai/helpers/gambits_host.h"
 #include "ai/helpers/squad_follow.h"
 
 #include <vector>
@@ -67,8 +68,14 @@ public:
     static constexpr float SpawnDistance   = { 3.0f };
     static constexpr float CastingDistance = { 15.0f };
     static constexpr float WarpDistance    = { 30.0f };
-    // (2026-12-05) a squad mate walking to a spot further than this is out of place (CGambitsContainer::OutOfPlace)
-    static constexpr float OutOfPlaceYalms = { 3.0f };
+    // (2026-12-05) a squad mate walking to a spot further than this is out of place (gambits_host.h IGambitsHost::OutOfPlace)
+    static constexpr float OutOfPlaceYalms = { gambits::OutOfPlaceYalms };
+
+    // XI: Forever Offline (2026-12-05) this combat tick the mate walks to its spot (DoCombatTick): only its support rules act
+    auto IsOutOfPlace() const -> bool
+    {
+        return m_OutOfPlace;
+    }
 
     auto GetTopEnmity() const -> CBattleEntity*;
     auto GetPartyPosition() const -> uint8;
@@ -76,6 +83,8 @@ public:
     // FFXI Offline squad (B1, F2): the monsters fighting PMaster's party within radius of anchor, nearest first (squad_threat.h)
     static auto PartyFoes(CCharEntity* PMaster, const position_t& anchor, float radius) -> std::vector<CBattleEntity*>;
     static constexpr float CampFightReach = { 20.0f }; // = CampFightRadius in trust_controller.cpp (squad.lua ATTACK_CAMP_REACH)
+    // (2026-12-01) the monster the camp at `camp` fights first (the one the puller brought), or nullptr; any member's engine asks
+    static auto CampFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*;
 
     // FFXI Offline squad (B5): true while this mate cannot get closer to the one it follows (squad_follow.h)
     auto IsStuck() const -> bool
@@ -136,10 +145,7 @@ private:
     timer::time_point m_EngageWaitSince;      // ...and since when
     trust_hold::State m_ScriptHold;           // XI: Forever Offline: the script hold, one state for both bits (trust_hold.h)
 
-    // XI: Forever Offline (2026-12-03, Discord Y'shtola): where the player last stood still, and since when (MasterStill)
-    position_t        m_MasterStillPos{};
-    timer::time_point m_MasterStillSince{};
-    auto              MasterStill(const CBattleEntity* PMaster) -> bool; // stood (within 1 yalm) for MasterStillSecs
+    bool m_OutOfPlace = false; // (IsOutOfPlace)
 
     // FFXI Offline squad (2026-11-22): an area spell cast on oneself (Protectra, Shellra, the Bar spells) is held back
     // until its caster has stepped within reach of the player; see Cast and StepInTick

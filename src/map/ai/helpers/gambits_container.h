@@ -476,12 +476,23 @@ public:
     // XI: Forever Offline (2026-12-09, unification phase 4) a party chat request this member answers holds its own rules
     // (SQUAD_REQ_HOLD, for squad mates and bots alike): the engine pass starts nothing, a waiting area spell is not cast
     auto RequestHold() const -> bool;
-    // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
+    // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller
+    // from MasterStill where the wait applies)
     bool MasterMoving = false;
-    // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between actions): a squad mate that keeps a
-    // distance (or a chosen position) is still walking to its spot in this fight; until it is there only the support rules
-    // (cures, -na, Raise, status fixes) act. Set by the controller every combat tick.
-    bool OutOfPlace = false;
+    // XI: Forever Offline (2026-12-03, Discord Y'shtola; one tracker for every owner since 2026-12-09) the player has stood within
+    // 1 yalm of one spot for gambits::stepin::MasterStill; each call looks again
+    auto MasterStill(timer::time_point tick) -> bool;
+    // XI: Forever Offline (2026-12-09, unification phase 4) the owner rests in a fight (its host says how it rests)
+    auto Resting() const -> bool
+    {
+        return m_Host->Resting();
+    }
+    // XI: Forever Offline (2026-12-03, Discord Kupo Nut; one helper for every owner since 2026-12-09) the wake pass: resting, only
+    // the "Wake to act" rules run, against the fight's monster (WakeTargetNow)
+    auto WakeTick(timer::time_point tick) -> Task<void>;
+    // the fight's monster for a resting owner: its player's target, else its camp's focus, else the nearest monster fighting the
+    // party; nullptr when there is none
+    auto WakeTargetNow() const -> CBattleEntity*;
 
     // XI: Forever Offline (Gambits-only plan, phase 2b): the rules hold a weapon skill row (G_REACTION::WS). Then the rules
     // decide when a weapon skill is used: the automatic one before the rules (tp_trigger) is not tried.
@@ -570,7 +581,9 @@ private:
     auto ReactionPassDue(bool busy) -> bool;
 
     CBattleEntity*                POwner;
-    std::unique_ptr<IGambitsHost> m_Host; // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions
+    std::unique_ptr<IGambitsHost> m_Host;
+    position_t                    m_MasterStillPos{};   // (MasterStill) where the player last stood
+    timer::time_point             m_MasterStillSince{}; // ...and since when // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions
     timer::time_point             m_lastAction;
     std::vector<Gambit_t> gambits;
     uintptr_t             m_reactionKey{ 0 }; // (the enemy action an early pass was already run for)

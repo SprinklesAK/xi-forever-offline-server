@@ -92,22 +92,21 @@ constexpr float CampHoldRadius  = 2.5f;
 constexpr float CampFightRadius = 20.0f; // (the default and the most; campFightRadius below gives the player's own)
 constexpr float CampLeash       = 30.0f;
 
-auto campDecode(const uint32 value) -> float
-{
-    return static_cast<float>(static_cast<int64>(value) - 10000000) / 100.0f;
-}
-
 auto campOf(const CBaseEntity* PTrust, position_t& camp) -> bool
 {
-    if (PTrust == nullptr || PTrust->GetLocalVar("SQUAD_ID") == 0 || PTrust->GetLocalVar("SQUAD_CAMP") == 0)
+    if (PTrust == nullptr || PTrust->GetLocalVar("SQUAD_ID") == 0)
     {
         return false;
     }
 
-    camp   = PTrust->loc.p;
-    camp.x = campDecode(PTrust->GetLocalVar("SQUAD_CAMP_X"));
-    camp.y = campDecode(PTrust->GetLocalVar("SQUAD_CAMP_Y"));
-    camp.z = campDecode(PTrust->GetLocalVar("SQUAD_CAMP_Z"));
+    // (2026-12-09) read as every member's engine reads it (gambits_host.h CampCentreOf)
+    const auto centre = gambits::CampCentreOf(PTrust);
+    if (!centre.has_value())
+    {
+        return false;
+    }
+
+    camp = centre.value();
     return true;
 }
 
@@ -266,24 +265,9 @@ auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 }
 } // namespace
 
-// XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone the mates cast Protect and Shell while the party walked on,
-// out of range when they landed; the owner: try it) the player has stood within 1 yalm of one spot for MasterStillSecs.
-constexpr auto MasterStillSecs = gambits::stepin::MasterStill; // (one value for every body: gambits_stepin.h)
-auto CTrustController::MasterStill(const CBattleEntity* PMaster) -> bool
+auto CTrustController::CampFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
 {
-    if (PMaster == nullptr)
-    {
-        return true;
-    }
-
-    if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f || PMaster->loc.zone == nullptr)
-    {
-        m_MasterStillPos   = PMaster->loc.p;
-        m_MasterStillSince = m_Tick;
-        return false;
-    }
-
-    return m_Tick - m_MasterStillSince >= MasterStillSecs;
+    return campFocus(PMaster, camp);
 }
 
 // FFXI Offline squad (B1): the nearest monster fighting the party at this camp. The one a mate is pulling in is left to the pull
@@ -454,7 +438,7 @@ auto CTrustController::Tick(timer::time_point tick) -> Task<void>
     // the setting, nothing attacking it). It stays out of the fight and in place; only its "Wake to act" rules run. One that
     // acts stands it up for that action (SQUAD_REST_FIGHT_ON 2, gambits_container.cpp): still out of the fight, still only those
     // rules, until squad.lua sits it down again. squad.lua ends the rest on damage, movement, MP back, or the fight's end.
-    if (PTrust->GetLocalVar("SQUAD_ID") != 0 && PTrust->GetLocalVar("SQUAD_REST_FIGHT_ON") != 0)
+    if (m_GambitsContainer->Resting())
     {
         if (POwner->PAI->IsEngaged())
         {
@@ -469,31 +453,8 @@ auto CTrustController::Tick(timer::time_point tick) -> Task<void>
         if (!POwner->PAI->IsCurrentState<CMagicState>() && !POwner->PAI->IsCurrentState<CRangeState>())
         {
             // (2026-12-03, Discord Kupo Nut: a resting BLM never woke for "Enemy: HP < 30% -> best nuke (wakes)") the fight's
-            // monster for its rules against the enemy: yours, else the camp's focus, else the nearest one fighting the party
-            CBattleEntity* PWake = nullptr;
-            if (auto* PMasterChar = dynamic_cast<CCharEntity*>(PTrust->PMaster); PMasterChar != nullptr)
-            {
-                if (PMasterChar->PAI->IsEngaged())
-                {
-                    PWake = PMasterChar->GetBattleTarget();
-                }
-
-                position_t restCamp{};
-                if (PWake == nullptr && campOf(PTrust, restCamp))
-                {
-                    PWake = campFocus(PMasterChar, restCamp);
-                }
-
-                if (PWake == nullptr)
-                {
-                    const auto foes = PartyFoes(PMasterChar, POwner->loc.p, squad::threat::FightOnRadius);
-                    PWake           = foes.empty() ? nullptr : foes.front();
-                }
-            }
-
-            m_GambitsContainer->WakeTarget = (PWake != nullptr && PWake->isAlive()) ? PWake : nullptr;
-            co_await m_GambitsContainer->Tick(tick, false, true);
-            m_GambitsContainer->WakeTarget = nullptr;
+            // monster for its rules against the enemy: the engine's wake pass (CGambitsContainer::WakeTick)
+            co_await m_GambitsContainer->WakeTick(tick);
         }
 
         co_return;
@@ -618,7 +579,7 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         co_return;
     }
 
-    m_GambitsContainer->OutOfPlace = false; // (2026-12-05) set again below, once this tick's movement is known
+    m_OutOfPlace = false; // (2026-12-05) set again below, once this tick's movement is known
 
     // XI: Forever Offline (B9): a walk-in for a chat request ends when a fight starts (said as such); the fight's movement is
     // unchanged
@@ -749,7 +710,7 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
             // distance (Range, a chosen position, NO_MOVE's fallback) and is walking to a spot more than OutOfPlaceYalms away is out of
             // place: only its support rules act until it is there (CGambitsContainer::OutOfPlace). Melee mates and a flanking thief
             // are not held back (their place is at the monster). Taken before the declump below, whose short sidesteps never count.
-            m_GambitsContainer->OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking && trustDistance != TRUST_MOVEMENT_TYPE::MELEE &&
+            m_OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking && trustDistance != TRUST_MOVEMENT_TYPE::MELEE &&
                                              trustDistance != TRUST_MOVEMENT_TYPE::NON_COMBAT && PTrust->PAI->PathFind->IsFollowingPath() &&
                                              distance(PTrust->loc.p, PTrust->PAI->PathFind->GetDestination()) > OutOfPlaceYalms;
 
@@ -1093,7 +1054,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
     if (POwner->GetLocalVar("SQUAD_ID") != 0 && !PMaster->PAI->IsEngaged() && !POwner->PAI->PathFind->IsFollowingPath())
     {
         // (2026-12-03, Discord Y'shtola) "Out of combat" buffs only once you have stood still MasterStillSecs (MasterStill)
-        m_GambitsContainer->MasterMoving = !MasterStill(PMaster);
+        m_GambitsContainer->MasterMoving = !m_GambitsContainer->MasterStill(m_Tick);
         co_await m_GambitsContainer->Tick(tick, true);
         m_GambitsContainer->MasterMoving = false;
     }

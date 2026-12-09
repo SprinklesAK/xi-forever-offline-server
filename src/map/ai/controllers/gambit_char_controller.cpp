@@ -56,9 +56,6 @@ namespace
 // how often a character's spell list and weapon skills are read again, when nothing else changed (a scroll, a skill up)
 constexpr auto RefreshEvery = 30s;
 
-// "Out of combat" rules wait until the player stood still this long (the same value as a squad mate's: gambits_stepin.h)
-constexpr auto MasterStillSecs = gambits::stepin::MasterStill;
-
 // the engine waits this long after a command of the player's own (FF12: a manual command goes first)
 constexpr auto ManualPause = 3s;
 // how far a bot caster counts party members for a spell it walks in to cast (Protectra ...): about its cast range
@@ -374,9 +371,32 @@ public:
         return m_PChar->PRecastContainer->HasRecast(xi::RecastType::Ability, PAbility->getRecastId(), PAbility->getRecastTime());
     }
 
+    // (2026-12-09, unification phase 4) a bot walks a path of the bot module's (bots.cpp publishes GAMBIT_WALK_LEFT: yalms * 100
+    // + 1 still to go, 0 standing); a real player's own client moves him, never a path here
     auto IsFollowingPath() const -> bool override
     {
-        return false; // (a character has no path finder; the bot module or the player moves it)
+        return m_PChar->GetLocalVar("GAMBIT_WALK_LEFT") != 0;
+    }
+
+    // in a fight, a bot walking to a spot further than OutOfPlaceYalms (a caster to its range, a member to "With you"), as a squad
+    // mate's DoCombatTick; never one closing on a monster (bots.cpp GAMBIT_WALK_MOB: a melee bot's place is at the monster)
+    auto OutOfPlace() const -> bool override
+    {
+        const uint32 left = m_PChar->GetLocalVar("GAMBIT_WALK_LEFT");
+        return m_PChar->PAI->IsEngaged() && left > static_cast<uint32>(gambits::OutOfPlaceYalms * 100.0f) + 1 &&
+               m_PChar->GetLocalVar("GAMBIT_WALK_MOB") == 0;
+    }
+
+    // the camp squad.lua put on it (bots.lua hands every engine-run bot the leader's camp: xi.squad.campApply)
+    auto CampCentre() const -> std::optional<position_t> override
+    {
+        return gambits::CampCentreOf(m_PChar);
+    }
+
+    // seated (/heal): only its "Wake to act" rules run (bots.lua sits a bot down to rest in a fight, fightPause)
+    auto Resting() const -> bool override
+    {
+        return m_PChar->animation == xi::Animation::Healing;
     }
 
     // (2026-12-09, unification phase 4) the one companion test: a bot plays by the squad's reach and areas; the player under
@@ -581,7 +601,7 @@ public:
     }
 
 private:
-    auto Resting() const -> bool
+    auto Seated() const -> bool
     {
         return m_PChar->animation == xi::Animation::Healing || m_PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Healing);
     }
@@ -590,7 +610,7 @@ private:
     // effects: a refused action leaves a resting character seated.
     auto MayAct() const -> bool
     {
-        const bool resting     = Resting();
+        const bool resting     = Seated();
         const bool animationOk = m_PChar->animation == xi::Animation::None || m_PChar->animation == xi::Animation::Attack || (m_Waking && resting);
         return animationOk && !m_PChar->isDead() && !m_PChar->isInEvent() && !m_PChar->isMounted() && !m_PChar->isFishing() &&
                !m_PChar->StatusEffectContainer->HasPreventActionEffect() && !m_PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Gestation) &&
@@ -600,7 +620,7 @@ private:
     // right before an action that passed every check, in the wake pass: up from resting for it
     void StandUpIfWaking()
     {
-        if (m_Waking && Resting())
+        if (m_Waking && Seated())
         {
             m_PChar->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Healing);
             m_PChar->animation = xi::Animation::None;
@@ -775,40 +795,19 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     m_Gambits->BeginHostTick();
 
     // resting: only the "Wake to act" rules run, as for a resting squad mate; one that acts stands it up for that action.
-    // Their enemy is the fight's monster: its player's, else the nearest one fighting the party (CTrustController's wake pass).
-    if (PChar->animation == xi::Animation::Healing)
+    // Their enemy is the fight's monster (the engine's wake pass: its player's, else its camp's focus, else the nearest one
+    // fighting the party)
+    if (m_Gambits->Resting())
     {
         if (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>())
         {
             co_return;
         }
 
-        CBattleEntity* PWake   = nullptr;
-        auto*          PMaster = m_Gambits->Master();
-        if (PMaster->PAI->IsEngaged())
-        {
-            PWake = PMaster->GetBattleTarget();
-        }
-
-        if (PWake == nullptr)
-        {
-            const auto foes = CTrustController::PartyFoes(PMaster, PChar->loc.p, squad::threat::FightOnRadius);
-            if (!foes.empty())
-            {
-                PWake = foes.front();
-            }
-        }
-
-        if (PWake != nullptr && PWake->isAlive())
-        {
-            m_Gambits->WakeTarget = PWake;
-        }
-
         auto* host = static_cast<CharHost*>(m_Host);
         host->SetWaking(true);
-        co_await m_Gambits->Tick(tick, false, true);
+        co_await m_Gambits->WakeTick(tick);
         host->SetWaking(false);
-        m_Gambits->WakeTarget = nullptr;
         co_return;
     }
 
@@ -816,13 +815,7 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     const bool engaged = PChar->PAI->IsEngaged();
     if (!engaged)
     {
-        const auto* PMaster = m_Gambits->Master();
-        if (m_MasterStillSince == timer::time_point{} || distance(PMaster->loc.p, m_MasterStillPos) > 1.0f)
-        {
-            m_MasterStillPos   = PMaster->loc.p;
-            m_MasterStillSince = tick;
-        }
-        m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
+        m_Gambits->MasterMoving = !m_Gambits->MasterStill(tick);
     }
 
     // (an area spell it walked in for: cast once it stands right; not while a party request holds its rules)

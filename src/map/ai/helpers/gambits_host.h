@@ -23,6 +23,7 @@
 
 #include "common/cbasetypes.h"
 #include "common/timer.h"
+#include "common/types/position.h"
 #include "entities/entity_id.h"
 
 #include <memory>
@@ -74,6 +75,15 @@ public:
     virtual auto IsAbilityOnRecast(CAbility* PAbility) const -> bool = 0;
     // the owner walks a path now (an animation rule waits)
     virtual auto IsFollowingPath() const -> bool = 0;
+    // XI: Forever Offline (2026-12-09, unification phase 4) facts of this tick the engine decides with, the same for every owner:
+    // on its way to its spot in a fight, further than OutOfPlaceYalms (a caster keeping its distance; never a melee member
+    // closing on its monster): only its support rules act until it is there
+    virtual auto OutOfPlace() const -> bool = 0;
+    // the centre of the camp this owner holds (!squad camp: squad.lua campApply puts it on squad mates and on bots alike)
+    virtual auto CampCentre() const -> std::optional<position_t> = 0;
+    // resting in a fight: only its "Wake to act" rules run (a squad mate: Rest in fights; a character: seated, /heal)
+    virtual auto Resting() const -> bool = 0;
+
     // the squad's rules apply to this owner (reach, area sizes, camp, Use item / Blood Pact / pet rules):
     // battleutils::PlaysBySquadRules, a squad mate or an engine-run bot; never the real player (also not under !gambits)
     virtual auto SquadRules() const -> bool = 0;
@@ -100,6 +110,12 @@ void TraceRefusal(const CBattleEntity* POwner, const char* kind, uint32 id, Enti
 
 // the host of a trust or squad mate: forwards to its CTrustController, reads its mob spell container (behaviour unchanged)
 auto MakeTrustHost(CTrustEntity* PTrust) -> std::unique_ptr<IGambitsHost>;
+
+// the camp squad.lua put on a member (SQUAD_CAMP, SQUAD_CAMP_X / _Y / _Z as yalms * 100 + 10000000), or nothing
+auto CampCentreOf(const CBaseEntity* PMember) -> std::optional<position_t>;
+
+// a squad mate walking to a spot further than this is out of place (IGambitsHost::OutOfPlace)
+constexpr float OutOfPlaceYalms = 3.0f;
 
 // the gambit engine of an entity: a trust's, or a character's while the engine runs it (CGambitCharController); else nullptr
 auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*;
