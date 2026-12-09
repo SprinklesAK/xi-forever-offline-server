@@ -462,7 +462,7 @@ private:
             return false; // (StepInTick casts the spell it waited for)
         }
 
-        const float radius = PSpell->getRadius();
+        const float radius = AreaRadius(PSpell);
         if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, m_PChar))
         {
             return false; // (another spell: a step-in under way goes on)
@@ -516,7 +516,7 @@ public:
 
         const auto waited = timer::now() - m_StepInSince;
         const auto wait   = gambits::stepin::WaitFor(InFight());
-        if (!InFight() && !AreaCovers(PLeader, PSpell->getRadius()) && waited <= wait)
+        if (!InFight() && !AreaCovers(PLeader, AreaRadius(PSpell)) && waited <= wait)
         {
             KeepWalkingIn(PLeader);
             return;
@@ -545,6 +545,15 @@ private:
         m_PChar->SetLocalVar("GAMBIT_STEPIN", static_cast<uint32>(m_StepInSpell));
         m_PChar->SetLocalVar("GAMBIT_STEPIN_AT", static_cast<uint32>(std::time(nullptr)));
         gambits::stepin::Gather(PLeader, gambits::stepin::GatherOnHold);
+    }
+
+    // (2026-12-09 unification audit) the area the spell will cover when this bot casts it: the squad's (20 yalms for
+    // Protectra, Shellra, the Bar spells ...), as CTrustController::StepInRadius measures it for a mate and as
+    // CBattleEntity::OnCastFinished applies it. The spell's data radius (10) made the bot walk in and wait for nothing.
+    auto AreaRadius(const CSpell* PSpell) const -> float
+    {
+        return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()),
+                                                    PSpell->getRadius());
     }
 
     // the leader inside the spell, and every party member standing near the leader (CTrustController::AreaSpellCovers, which

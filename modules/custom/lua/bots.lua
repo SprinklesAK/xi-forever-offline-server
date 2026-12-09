@@ -181,6 +181,14 @@ xi.bots.thiefTurn = function(bot, target, leader)
         return false
     end
 
+    -- (2026-12-09 unification audit, as for a squad mate since #69: squad.lua "audit A1") a bot the engine runs with a Rule
+    -- Set (its own or the Stock set) uses Sneak / Trick Attack only by a rule (the managed thief above); the built-in use
+    -- below is for a bot without a set
+    if bot:getGambitsEnabled() and bot:getLocalVar('SQUAD_HAS_SET') == 1 then
+        thiefSpots[id] = nil
+        return pos == 1 or pos == 2
+    end
+
     local tanking = tank ~= nil and tank:getID() == id -- (it faces us: no getting behind it)
     local other   = tank ~= nil and not tanking and tank:isAlive() and tank:getZoneID() == bot:getZoneID()
     local spot, use
@@ -1574,19 +1582,8 @@ think = function(bot, token)
             end
         end
 
-        -- (2026-12-06, parity audit) the squad's skillchain wait (squad_chain.lua): a bot that opens holds its weapon skill
-        -- until a closer (a mate or a bot) has the TP, as a mate opener does
-        -- (a thief opener is left out: the chain wait's Thief step, squadThfPrime, is a trust's; its managed Sneak / Trick
-        -- Attack holds its weapon skill already)
-        local thief = bot:getMainJob() == xi.job.THF or bot:getSubJob() == xi.job.THF
-        if
-            not thief and
-            bot:getGambitsEnabled() and
-            type(SQUAD_CHAIN) == 'table' and
-            type(SQUAD_CHAIN.tick) == 'function'
-        then
-            pcall(SQUAD_CHAIN.tick, bot, leader, target, target ~= nil and target:isAlive() and bot:isEngaged(), os.time())
-        end
+        -- (2026-12-09 unification audit) no skillchain wait here any more: since #69 no member gets an opener / closer role
+        -- (squad_chain.lua is called by nobody else); a member's weapon skill rules open and close skillchains
 
         if st.restFight and not (target and target:isAlive()) then
             st.restFight = nil -- (the fight is over: resting with you is decided below)
@@ -3926,12 +3923,19 @@ xi.bots.partyOrder = function(player, text)
                     st.releaseNow = true -- (the dead branch of its brain sends it to its Home Point)
                 end
             elseif word == 'stop' then
+                player:setLocalVar('SQUAD_ATTACK_TARGET', 0) -- (the party's attack order ends, as !squad stop)
                 st.attacking = nil
                 BotAttackOff(id)
                 BotStop(id)
             elseif word == 'attack' then
                 local t = player:getCursorTarget() or player:getTarget()
                 if t and t:isAlive() and t:getObjType() == xi.objType.MOB then
+                    -- (2026-12-09 unification audit: it attacked for a second, then let go while you were not fighting) the
+                    -- party's attack order, the one !squad attack writes (squad.lua xi.squad.attackOrder): the bot keeps to it
+                    -- through xi.bots.orderedTarget, as a squad mate through CTrustController::OrderedTarget
+                    player:setLocalVar('SQUAD_ATTACK_TARGET', t:getTargID())
+                    player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
+                    player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
                     st.attacking = t:getID()
                     BotAttack(id, t)
                     BotFollow(id, t, MELEE_STOP)

@@ -1661,7 +1661,9 @@ function P.maneuvers(bot)
         not okP or
         type(PU) ~= 'table' or
         bot:hasStatusEffect(xi.effect.OVERLOAD) or
-        os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT')
+        os.time() < bot:getLocalVar('BOT_PUP_MAN_NEXT') or
+        -- (2026-12-09 unification audit, as squad_puppet.lua for a mate) pet commands in its Rule Set decide the maneuvers
+        (bot:getGambitsEnabled() and bot:getLocalVar('SQUAD_PET_BYRULES') == 1)
     then
         return
     end
