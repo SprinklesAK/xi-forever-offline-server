@@ -48,6 +48,37 @@ constexpr float   ProgressYalms   = 0.5f;
 constexpr float   NearFactor      = 3.0f; // within want * NearFactor: a path every tick, as before
 constexpr float   LeadLostMarginY = 3.0f; // a leader this much further from the player than oneself is not followed
 
+// XI: Forever Offline (2026-12-09, unification phase 4c) the follow line's distances (yalms), one set for squad mates
+// (CTrustController::DoRoamTick) and bots (bots.lua, through the SquadFollowDistance binding in squad.cpp). The first in the line
+// (and everyone while the squad gathers for an area spell) follows the player; the others the one in front. A bot follows like
+// one further back in the line. The two lines themselves are still two (a mate's in the trust controller, a bot's slots on the
+// leader's trail in bots.cpp); only the numbers are shared.
+constexpr float FirstFollow  = 1.5f;  // the ideal distance of the first in the line
+constexpr float OtherFollow  = 3.0f;  // ... of the others (and of a bot)
+constexpr float FirstMax     = 2.0f;  // further than this: closer again
+constexpr float OtherMax     = 3.5f;
+constexpr float FirstDeclump = 1.0f;  // closer than this: away again
+constexpr float OtherDeclump = 1.5f;
+constexpr float CloseScale   = 0.7f;  // !squad follow close (the player's char var SQUAD_FOLLOW 1)
+constexpr float FarScale     = 1.8f;  // !squad follow far (SQUAD_FOLLOW 2)
+constexpr float GatherStep   = 0.35f; // while the squad gathers, each one this much (x the ideal) further out than the one before
+
+// the scale of !squad follow (the player's char var SQUAD_FOLLOW: 1 close, 2 far, else normal)
+constexpr auto StyleScale(const int32_t style) -> float
+{
+    if (style == 1)
+    {
+        return CloseScale;
+    }
+
+    if (style == 2)
+    {
+        return FarScale;
+    }
+
+    return 1.0f;
+}
+
 // within the old "near" band: the behaviour there is unchanged (a fresh path every tick)
 constexpr auto Near(const float dist, const float want) -> bool
 {

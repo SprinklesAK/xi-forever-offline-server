@@ -56,6 +56,7 @@
 
 #include <algorithm>
 #include <array>
+#include <tuple>
 #include <optional>
 #include <cmath>
 
@@ -926,11 +927,31 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
 
     // FFXI Offline squad: !squad follow close | normal | far (char var SQUAD_FOLLOW 1 / 0 / 2) for squad mates
     const int32 followStyle = POwner->GetLocalVar("SQUAD_ID") != 0 ? charutils::GetCharVar(PMaster, "SQUAD_FOLLOW") : 0;
-    const float followScale = gather ? 1.0f + 0.35f * static_cast<float>(currentPartyPos) : (followStyle == 1 ? 0.7f : (followStyle == 2 ? 1.8f : 1.0f));
+    // (2026-12-09, unification phase 4c) the distances are squad_follow.h's, shared with the bots
+    namespace sf            = squad::follow;
+    const float followScale = [&]
+    {
+        if (gather)
+        {
+            return 1.0f + sf::GatherStep * static_cast<float>(currentPartyPos);
+        }
 
-    const float declumpDistance = (isFirstTrust ? 1.0f : 1.5f) * std::min(followScale, 1.0f); // Too close, need to move away
-    const float followMax       = (isFirstTrust ? 2.0f : 3.5f) * followScale;                 // Maximum follow distance before moving closer
-    const float followTarget    = (isFirstTrust ? 1.5f : 3.0f) * followScale;                 // Ideal follow distance
+        return sf::StyleScale(followStyle);
+    }();
+
+    const auto [declumpBase, maxBase, idealBase] = [&]
+    {
+        if (isFirstTrust)
+        {
+            return std::tuple{ sf::FirstDeclump, sf::FirstMax, sf::FirstFollow };
+        }
+
+        return std::tuple{ sf::OtherDeclump, sf::OtherMax, sf::OtherFollow };
+    }();
+
+    const float declumpDistance = declumpBase * std::min(followScale, 1.0f); // Too close, need to move away
+    const float followMax       = maxBase * followScale;                     // Maximum follow distance before moving closer
+    const float followTarget    = idealBase * followScale;                   // Ideal follow distance
 
     // Handle formation movement based on distance thresholds
     if (currentDistance < declumpDistance)
