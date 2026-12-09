@@ -326,5 +326,39 @@ for _, line in ipairs({ 'two hour', '2hour', 'sp ability', '2hr', 'sp' }) do
         string.format('"%s": the two-hour ability', line))
 end
 
+-----------------------------------
+-- step 3: one answer per line
+-----------------------------------
+local R = SQUAD_REQ
+reset()
+player.target = crab
+R.markLine(player, 'dia')
+xi.bots.partyOrder(player, 'dia')
+pump()
+check(#casts == 0, 'a line a squad mate took is not taken by a bot as well')
+
+reset()
+clock = clock + 60
+xi.bots.partyOrder(player, 'haste')
+pump()
+check(#casts == 1 and R.botTookLine(player, 'haste'), 'a line a bot acts on is marked for the squad mates (their "I cannot" stays unsaid)')
+
+reset()
+clock = clock + 60
+xi.bots.partyOrder(player, 'refresh')
+pump()
+check(#casts == 0 and not R.botTookLine(player, 'refresh'), 'a line no bot can take is not marked: a mate may answer it')
+
+reset()
+clock = clock + 60
+local ayame = entity(3, 'Ayame', xi.objType.TRUST, 2)
+party[#party + 1] = ayame
+xi.bots.partyOrder(player, 'ayame haste')
+pump()
+check(#casts == 0, '"Ayame haste" asks the squad mate Ayame: no bot casts Haste on her')
+xi.bots.partyOrder(player, 'haste ayame')
+pump()
+check(#casts == 1 and casts[1].on == ayame, '"haste Ayame": a bot may haste the mate')
+
 io.write(string.format('test_bots_party_requests: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

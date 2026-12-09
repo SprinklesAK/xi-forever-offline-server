@@ -3141,6 +3141,10 @@ end
 local REQUEST_FILLER = { please = true, pls = true, plz = true, can = true, could = true, you = true, someone = true,
     cast = true, give = true, some = true, a = true, on = true, to = true, ['for'] = true }
 
+-- (2026-12-09, one chat pipeline: one voice per line) set when a bot acts on the line partyOrder reads, or answers it; the
+-- line is then marked for the squad mates (xi.squad.botTookLine), whose "I cannot" stays unsaid
+local requestAnswered = false
+
 local function requestCanCast(bot, spellId)
     if not bot:hasSpell(spellId) then
         return false, 'unknown'
@@ -3769,6 +3773,7 @@ local function spellRequestWords(player, text)
 
         if target:isAlive() then
             if asked then
+                requestAnswered = true
                 asked:timer(math.random(800, 1600), function(b)
                     chat(b, 4, target:getID() == player:getID() and 'you are standing, nobody needs a raise' or (target:getName() .. ' is standing'))
                 end)
@@ -3786,6 +3791,7 @@ local function spellRequestWords(player, text)
         target = asked
     elseif kind == 'self' then
         if asked then
+            requestAnswered = true
             asked:timer(math.random(800, 1600), function(b)
                 chat(b, 4, spellName .. ' only works on myself')
             end)
@@ -3831,6 +3837,7 @@ local function spellRequestWords(player, text)
         -- only a bot you named answers "can't"; a general request nobody can do stays quiet (in the log it is not)
         requestLog('%s asks %s: no bot can (%s)', player:getName(), spellName, why or 'unknown')
         if asked then
+            requestAnswered = true
             local line = ({ job = "can't cast " .. spellName .. ' on this job', mp = 'not enough mp for that',
                             recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName,
                             notarget = 'nothing to aim that at', far = 'too far away for that' })[why or 'unknown']
@@ -3841,6 +3848,8 @@ local function spellRequestWords(player, text)
 
         return true
     end
+
+    requestAnswered = true
 
     -- (v0.3.3, G11; extras: !sqreq more on) one price for a Teleport: a bot white mage that you shout for asks for gil, and the same Teleport asked in
     -- party chat was free. Asked in party chat it now costs what the shout would have, paid when it casts.
@@ -4095,6 +4104,7 @@ local function abilityRequest(player, text)
             local foe = requests ~= nil and requests.foe ~= nil and requests.foe(player, bot) or nil
             local ready = not (okR and onRecast)
             if ready and BotAbility(bot:getID(), id, foe or bot) then
+                requestAnswered = true
                 bot:timer(math.random(600, 1200), function(b)
                     chat(b, 4, 'ok')
                 end)
@@ -4105,6 +4115,7 @@ local function abilityRequest(player, text)
     end
 
     if named then
+        requestAnswered = true
         named:timer(math.random(800, 1600), function(b)
             chat(b, 4, "can't do that right now")
         end)
@@ -4121,14 +4132,34 @@ xi.bots.partyOrder = function(player, text)
         return
     end
 
-    if spellRequest(player, text) then
-        return
+    -- (2026-12-09, one chat pipeline) a line that starts with a squad mate's name asks that mate ("Ayame cure"): hers to
+    -- answer, even when she cannot (before, a bot read the name as the target and cured Ayame)
+    local firstWord = string.lower((text or ''):match('^%s*([%w]+)') or '')
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if
+            member:getObjType() == xi.objType.TRUST and
+            string.lower(member:getPacketName() or '') == firstWord and
+            (text or ''):match('^%s*[%w]+%s+%S') ~= nil
+        then
+            return
+        end
     end
 
+    -- (2026-12-09, one chat pipeline: one voice per line) a line a bot acts on or answers is marked for the squad mates
+    requestAnswered = false
+    local taken = spellRequest(player, text)
     local word = string.lower((text or ''):match('^%s*(%a+)') or '')
     -- (2026-12-06 review) the orders first: "stay" and "release" are also job ability names (pet commands)
     local isOrder = word == 'follow' or word == 'stay' or word == 'attack' or word == 'stop' or word == 'release'
-    if not isOrder and abilityRequest(player, text) then
+    if not taken and not isOrder then
+        taken = abilityRequest(player, text)
+    end
+
+    if requestAnswered and xi.squad ~= nil and xi.squad.botTookLine ~= nil then
+        xi.squad.botTookLine(player, text)
+    end
+
+    if taken then
         return
     end
 

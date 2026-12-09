@@ -113,8 +113,10 @@ local function report(fn, ...)
     end
 end
 
--- Party chat named a job ability (or "2hr"): the first mate who can uses it ("all" = everyone who can)
-function L.abilityChat(player, askedMates, everyone, name)
+-- Party chat named a job ability (or "2hr"): the first mate who can uses it ("all" = everyone who can).
+-- (2026-12-09, one chat pipeline: one answer per line) text = the chat line: a mate that uses the ability marks it, so a bot
+-- of the party does not use it as well; a mate that cannot says so only when no bot took the line (R.replyUnlessBot)
+function L.abilityChat(player, askedMates, everyone, name, text)
     local twoHour = L.TWO_HOUR_WORDS[name] == true
     local namedId = nil
     if not twoHour then
@@ -128,6 +130,7 @@ function L.abilityChat(player, askedMates, everyone, name)
     local worstFailure   = 'unknown'
     local failureSpeaker = askedMates[1]
     local failureId      = namedId
+    local req            = rawget(_G, 'SQUAD_REQ')
 
     for _, mate in ipairs(askedMates) do
         local abilityId = twoHour and SquadTwoHourAbilityId(mate) or namedId
@@ -136,6 +139,10 @@ function L.abilityChat(player, askedMates, everyone, name)
             if result == 'cast' or result == 'busy' then
                 -- busy: onAbilityCommand tries again for a few seconds, so this mate has taken the request
                 anyUsed = true
+                if req ~= nil and req.markLine ~= nil and text ~= nil then
+                    req.markLine(player, text)
+                end
+
                 report('onAbilityCommand', player, mate, SquadAbilityName(abilityId) or name, result, abilityId)
                 if not everyone then
                     return
@@ -147,13 +154,34 @@ function L.abilityChat(player, askedMates, everyone, name)
     end
 
     if not anyUsed and failureId ~= nil then
-        report('onAbilityCommand', player, failureSpeaker, SquadAbilityName(failureId) or name, worstFailure, failureId)
+        if req ~= nil and req.replyUnlessBot ~= nil then
+            req.replyUnlessBot(player, text, function()
+                report('onAbilityCommand', player, failureSpeaker, SquadAbilityName(failureId) or name, worstFailure, failureId)
+            end)
+        else
+            report('onAbilityCommand', player, failureSpeaker, SquadAbilityName(failureId) or name, worstFailure, failureId)
+        end
     end
 end
 
 -- Typing a spell name in party chat (optionally "all" or a squad mate's name first) makes squad mates cast it.
 -- text is already decoded (auto-translate bytes turned into words); the chat message itself is never blocked.
 function L.onChat(player, text, hadAutoTranslate)
+    -- (2026-12-09, one chat pipeline) a line that starts with the name of a bot of your party asks that bot ("Belan cure"):
+    -- the bots answer it (bots.lua); before, a mate read the name as the target and cured Belan
+    local firstWord = string.lower(tostring(text or ''):match('^%s*([%w]+)') or '')
+    for _, member in pairs(player:getParty() or {}) do
+        if
+            firstWord ~= '' and
+            BotIsBot ~= nil and
+            BotIsBot(member:getID()) and
+            string.lower(member:getName()) == firstWord and
+            tostring(text):match('^%s*[%w]+%s+%S') ~= nil
+        then
+            return
+        end
+    end
+
     -- (v0.3.3) squad_requests.lua reads the line first when its extras are on (!sqreq more on): looser words, groups, the best spell; true = done
     local req = rawget(_G, 'SQUAD_REQ')
     if req ~= nil and req.pre ~= nil then
@@ -206,6 +234,11 @@ function L.onChat(player, text, hadAutoTranslate)
         local has = xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
         local ok, handled = pcall(smn.chat, player, askedMates, everyone, askedMates ~= mates, words, has)
         if ok and handled then
+            -- (2026-12-09, one chat pipeline: one answer per line) "release" taken by a squad Summoner is not also a bot order
+            if req ~= nil and req.markLine ~= nil then
+                req.markLine(player, text)
+            end
+
             return
         elseif not ok then
             print('[squad_logic] summoner chat failed: ' .. tostring(handled))
@@ -249,7 +282,7 @@ function L.onChat(player, text, hadAutoTranslate)
     end
 
     if spellId == nil then
-        L.abilityChat(player, askedMates, everyone, spellName)
+        L.abilityChat(player, askedMates, everyone, spellName, text)
         return
     end
 
@@ -280,7 +313,13 @@ function L.onChat(player, text, hadAutoTranslate)
     end
 
     if not anyCast then
-        report('onSpellCommand', player, failureSpeaker, spellName, worstFailure)
+        if req ~= nil and req.replyUnlessBot ~= nil then
+            req.replyUnlessBot(player, text, function()
+                report('onSpellCommand', player, failureSpeaker, spellName, worstFailure)
+            end)
+        else
+            report('onSpellCommand', player, failureSpeaker, spellName, worstFailure)
+        end
     end
 end
 

@@ -120,5 +120,106 @@ check(R.foe(body(nil, friend), body(nil)) == nil, 'a party member you have targe
 check(R.foe(body(mob('dead', false), nil), body(nil)) == nil, 'a dead monster is no target')
 check(R.foe(body(nil, nil), body(nil)) == nil, 'nothing to aim at: nil')
 
+-----------------------------------
+-- 4. one voice per line: a mate's "I cannot" waits for the bots (R.replyUnlessBot); a mate's ability marks the line
+-----------------------------------
+local timers = {}
+local function speaker(id, name)
+    local e = body(nil, nil)
+    e.getID = function()
+        return id
+    end
+
+    e.getName = function()
+        return name
+    end
+
+    e.getCharVar = function()
+        return 0
+    end
+
+    e.timer = function(_, ms, fn)
+        timers[#timers + 1] = fn
+    end
+
+    return e
+end
+
+BotIsBot = function(id)
+    return id >= 21000000
+end
+
+local bot = speaker(21000001, 'Belan')
+local alone = speaker(10, 'Sunie')
+alone.getParty = function()
+    return { alone }
+end
+
+local withBot = speaker(11, 'Lina')
+withBot.getParty = function()
+    return { withBot, bot }
+end
+
+local said = 0
+R.replyUnlessBot(alone, 'cure 4', function()
+    said = said + 1
+end)
+check(said == 1 and #timers == 0, 'no bot in the party: the mate answers at once, as before')
+
+said = 0
+R.replyUnlessBot(withBot, 'cure 4', function()
+    said = said + 1
+end)
+check(said == 0 and #timers == 1, 'a bot in the party: the answer waits for the bots')
+timers[1]()
+check(said == 1, 'no bot took the line: the mate answers')
+
+said, timers = 0, {}
+R.replyUnlessBot(withBot, 'haste', function()
+    said = said + 1
+end)
+R.botTook(withBot, 'haste')
+timers[1]()
+check(said == 0, 'a bot took the line: the mate stays quiet (one voice)')
+
+-- squad_logic.lua: an ability a mate uses marks the line
+xi.job = { SMN = 15 }
+SquadAbilityIdByName = function(name)
+    return name == 'provoke' and 35 or nil
+end
+
+SquadAbilityName = function()
+    return 'Provoke'
+end
+
+local tryResult = 'cast'
+SquadTryAbility = function()
+    return tryResult
+end
+
+local reports = 0
+xi.squad.onAbilityCommand = function()
+    reports = reports + 1
+end
+
+assert(loadfile(string.format('%s/squad_logic.lua', LUA)))()
+local L = SQUAD_LOGIC
+local mate = speaker(5, 'Ayame')
+L.abilityChat(withBot, { mate }, false, 'provoke', 'provoke')
+check(R.lineTaken(withBot, 'provoke') and reports == 1, '"provoke" used by a mate: the line is marked, no bot provokes as well')
+
+tryResult, reports, timers = 'notready', 0, {}
+R.botTook(withBot, 'provoke now')
+L.abilityChat(withBot, { mate }, false, 'provoke', 'provoke now')
+for _, fn in ipairs(timers) do
+    fn()
+end
+
+check(reports == 0, 'a mate that cannot provoke stays quiet when a bot took the line')
+
+tryResult, reports, timers = 'notready', 0, {}
+L.abilityChat(alone, { mate }, false, 'provoke', 'provoke')
+check(reports == 1, 'no bot in the party: a mate that cannot provoke says so at once, as before')
+
 io.write(string.format('test_party_chat_pipeline: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -418,6 +418,63 @@ xi.squad.lineTaken = function(player, text)
     return R.lineTaken(player, text)
 end
 
+-- (2026-12-09, one chat pipeline: one voice per line) a request no squad mate can do may still be done by a bot of the party
+-- (bots.lua reads the same line right after the mates). The mate's "I cannot" is said only when no bot took the line: the
+-- bots mark a line they act on or answer (xi.squad.botTookLine), and the mate's answer waits R.BOT_WAIT_MS for that. With no
+-- bot in the party the answer comes at once, as before.
+R.BOT_WAIT_MS = 400
+R.botLines = R.botLines or {} -- [player id] = { text = 'normalised', untilT = time }
+
+function R.botTook(player, text)
+    R.botLines[idOf(player)] = { text = norm(text), untilT = now() + R.LINE_SECONDS }
+end
+
+function R.botTookLine(player, text)
+    local line = R.botLines[idOf(player)]
+    return line ~= nil and line.untilT > now() and line.text == norm(text)
+end
+
+function R.partyHasBot(player)
+    local ok, list = pcall(function()
+        return player:getParty()
+    end)
+
+    for _, member in pairs((ok and type(list) == 'table') and list or {}) do
+        local okB, bot = pcall(function()
+            return BotIsBot ~= nil and BotIsBot(member:getID())
+        end)
+
+        if okB and bot then
+            return true
+        end
+    end
+
+    return false
+end
+
+function R.replyUnlessBot(player, text, reply)
+    if text == nil or not R.partyHasBot(player) then
+        reply()
+        return
+    end
+
+    local ok = pcall(function()
+        player:timer(R.BOT_WAIT_MS, function()
+            if not R.botTookLine(player, text) then
+                reply()
+            end
+        end)
+    end)
+
+    if not ok then
+        reply()
+    end
+end
+
+xi.squad.botTookLine = function(player, text)
+    R.botTook(player, text)
+end
+
 xi.squad.requestsOn = function(player)
     return R.on(player)
 end
@@ -520,11 +577,13 @@ function R.cast(player, askedMates, everyone, spellId, spellName, named, text)
     end
 
     if not anyCast then
-        if worstFailure == 'far' then
-            R.sayFar(player, failureSpeaker, spellName, spellId, target)
-        else
-            report(player, failureSpeaker, spellName, worstFailure)
-        end
+        R.replyUnlessBot(player, text, function()
+            if worstFailure == 'far' then
+                R.sayFar(player, failureSpeaker, spellName, spellId, target)
+            else
+                report(player, failureSpeaker, spellName, worstFailure)
+            end
+        end)
     end
 
     return true
@@ -976,12 +1035,15 @@ local function finish(req)
     end
 
     if spell ~= nil and not req.acked then
-        if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
-            -- (B9) the distance and the reach, and why the mate does not walk over (a fight, the camp)
-            R.sayFar(req.player, speaker or req.asked[1], spell, worstUnit.tiers[1].id, worstUnit.target)
-        else
-            report(req.player, speaker or req.asked[1], spell, worst)
-        end
+        -- (2026-12-09, one chat pipeline) said only when no bot of the party took the line (R.replyUnlessBot)
+        R.replyUnlessBot(req.player, req.text, function()
+            if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
+                -- (B9) the distance and the reach, and why the mate does not walk over (a fight, the camp)
+                R.sayFar(req.player, speaker or req.asked[1], spell, worstUnit.tiers[1].id, worstUnit.target)
+            else
+                report(req.player, speaker or req.asked[1], spell, worst)
+            end
+        end)
     end
 
     -- nothing was cast and nothing failed: say why, once (everyone has it already, nobody needs it, nobody is down)

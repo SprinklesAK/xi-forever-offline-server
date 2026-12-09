@@ -8169,13 +8169,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-11-30, !squad fighton) stop also calls off the party's fight for 30 s (trust_controller.cpp FightOnTarget)
             player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
         end
-        local result = xi.squad.attackOrder(player, stop)
-        if xi.bots and type(xi.bots.partyOrder) == 'function' then
-            if stop or result == true then
-                pcall(xi.bots.partyOrder, player, stop and 'stop' or 'attack')
-            end
-        end
-
+        -- (2026-12-09, one chat pipeline) the bots take the order once, inside attackOrder (xi.bots.squadOrder); a second
+        -- order through xi.bots.partyOrder made them say "on it" / "stopping" as well
+        xi.squad.attackOrder(player, stop)
         return
     end
 
