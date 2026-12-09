@@ -51,6 +51,7 @@ assert(loadfile(string.format('%s/squad_requests.lua', LUA)))()
 -- the world: entities on a line (x), timers run by pump()
 -----------------------------------
 local timers, casts, abilities, follows, said = {}, {}, {}, {}, {}
+local castingNow, recastOnce = {}, {}
 local byId = {}
 local clock = 1000
 os.time = function()
@@ -79,7 +80,13 @@ local function entity(id, name, kind, x)
     function e:getSubLvl() return self.slvl end
     function e:getMP() return self.mp end
     function e:getAnimation() return 0 end
-    function e:hasRecast() return false end
+    -- (a spell cast to the end is on its recast once: the runner's check after the cast reads it)
+    function e:hasRecast(kind, spellId)
+        local key = string.format('%d:%d', self:getID(), spellId or 0)
+        local recast = recastOnce[key] == true
+        recastOnce[key] = nil
+        return recast
+    end
     function e:hasStatusEffect() return false end
     function e:setLocalVar(k, v) self.vars[k] = v end
     function e:getLocalVar(k) return self.vars[k] or 0 end
@@ -118,11 +125,11 @@ BotIsBot = function(id)
     return id >= 21000000
 end
 
--- (a cast sent starts: the runner sees the bot casting once, as on the server)
-local castingNow = {}
+-- (a cast sent starts and ends: the runner sees the bot casting once, then the spell on its recast once, as on the server)
 BotCast = function(id, spellId, target)
     casts[#casts + 1] = { by = byId[id], spell = spellId, on = target }
     castingNow[id] = true
+    recastOnce[string.format('%d:%d', id, spellId)] = true
     return true
 end
 

@@ -3350,21 +3350,19 @@ local function requestRun(run)
     end
 
     if xi.bots.isCasting(caster) then
-        -- (2026-12-09, live test) the cast it sent started
-        run.started = run.check ~= nil or run.started
         stepTo(500, run.index, run.tries)
         return
     end
 
-    -- the cast before this one: did it land? A spell with no effect to look for (Gravity, Dia on the enemy) counts when it
-    -- started. (2026-12-09, live test: "grav" was answered "done" while the server had refused the cast, sent right after the
-    -- bot's own Dia: nothing was cast. And the check comes before the recast is waited out: a Stoneskin request kept the
-    -- bot's next request waiting 30 s for a recast it no longer needed.)
+    -- the cast before this one: did it land? A spell with no effect to look for (Gravity, Dia on the enemy) counts when it was
+    -- cast to the end: the server puts a spell on its recast only then, not when the cast was refused or interrupted.
+    -- (2026-12-09, live test: "grav" was answered "done" while the server had refused the cast, sent right after the bot's own
+    -- Dia, and again when the cast was interrupted: nothing was cast. And the check comes before the recast is waited out: a
+    -- Stoneskin request kept the bot's next request waiting 30 s for a recast it no longer needed.)
     if run.check == m:getID() then
-        local started = run.started or caster:hasRecast(xi.recast.MAGIC, run.spellId)
-        run.check, run.started = nil, nil
+        run.check = nil
         if
-            (run.effect == nil and started) or
+            (run.effect == nil and caster:hasRecast(xi.recast.MAGIC, run.spellId)) or
             (run.effect ~= nil and m:hasStatusEffect(run.effect))
         then
             stepTo(200, run.index + 1, 0)
