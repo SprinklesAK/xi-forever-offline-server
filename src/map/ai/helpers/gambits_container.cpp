@@ -1195,7 +1195,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
                         return nullptr;
                     }();
-                    if (!maybeSpell.has_value() || (outOfCombatPass && (PSupportSpell == nullptr || PSupportSpell->canTargetEnemy())))
+                    // XI: Forever Offline (2026-12-09, unification phase 4) out of combat, Protectra / Shellra are left to the member
+                    // with the highest tier (HigherAreaBuffElsewhere, 2026-12-03). It sat only in the fallback below, which a rule's
+                    // spell never reaches since the spell is resolved here: a /WHM still cast its lower tier first.
+                    const bool higherElsewhere = maybeSpell.has_value() && action.select == G_SELECT::HIGHEST && companion && outOfCombatPass &&
+                                                 HigherAreaBuffElsewhere(maybeSpell.value());
+                    if (!maybeSpell.has_value() || higherElsewhere || (outOfCombatPass && (PSupportSpell == nullptr || PSupportSpell->canTargetEnemy())))
                     {
                         // Couldn't resolve first spell -> cannot use this gambit now
                         // (B3b: out of combat, never a spell cast on an enemy)
