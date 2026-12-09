@@ -118,8 +118,11 @@ BotIsBot = function(id)
     return id >= 21000000
 end
 
+-- (a cast sent starts: the runner sees the bot casting once, as on the server)
+local castingNow = {}
 BotCast = function(id, spellId, target)
     casts[#casts + 1] = { by = byId[id], spell = spellId, on = target }
+    castingNow[id] = true
     return true
 end
 
@@ -178,7 +181,11 @@ SquadSpellOnCaster = function(id)
     return SELF[id] == true
 end
 
-xi.bots.isCasting = function() return false end
+xi.bots.isCasting = function(bot)
+    local casting = castingNow[bot:getID()] == true
+    castingNow[bot:getID()] = nil
+    return casting
+end
 xi.bots.partyMember = function(playerId, memberId)
     for _, m in ipairs(party) do
         if m:getID() == memberId then
@@ -225,6 +232,26 @@ belan.target = crab
 spellRequest(player, 'grav')
 pump()
 check(#casts == 1 and casts[1].spell == S.GRAVITY and casts[1].on == crab, '"grav": Gravity on the bot\'s battle target')
+
+-- (2026-12-09, live test) the server refuses the first cast (the bot is still busy after its own spell): it never starts, and
+-- the bot sends it again instead of calling the request done
+reset()
+belan.target = crab
+local refuseFirst = true
+local realCast = BotCast
+BotCast = function(id, spellId, target)
+    if refuseFirst then
+        refuseFirst = false
+        casts[#casts + 1] = { by = byId[id], spell = spellId, on = target }
+        return true
+    end
+
+    return realCast(id, spellId, target)
+end
+spellRequest(player, 'grav')
+pump()
+BotCast = realCast
+check(#casts == 2 and casts[2].spell == S.GRAVITY and casts[2].on == crab, '"grav" refused once by the server: sent again')
 
 reset()
 player.cursor = crab
