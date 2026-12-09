@@ -3244,10 +3244,8 @@ end
 
 local REQUEST_REACH = 18
 local requestFoeStand = 14 -- (a spell for the enemy: the bot walks in this close to the monster, not into melee)
--- the buff a spell family leaves, to see that a cast really landed (spell.h SPELLFAMILY_*; there is no Lua enum for
--- spell families): a cast cut short (the bot was moved, the target ran off) is tried again
-local REQUEST_FAMILY_EFFECT = { [10] = 'PROTECT', [11] = 'SHELL', [13] = 'HASTE', [28] = 'REGEN', [29] = 'REFRESH', [39] = 'PROTECT',
-    [40] = 'SHELL' }
+-- (the effect that proves a cast landed, so a cast cut short is tried again: squad_requests.lua R.landingEffect, one table
+-- for squad mates and bots)
 
 -- run = { casterId, playerId, spellId, spellName, queue = { member ids }, index, tries, check = the member to verify,
 --         dead = the members it goes on are knocked out (a Raise), foe = a spell for the enemy: it goes on the monster
@@ -3478,7 +3476,8 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
         chat(caster, 4, string.format('%s here, out of reach: %s', spellName, table.concat(outside, ', ')))
     end
 
-    local effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil
+    local requests = rawget(_G, 'SQUAD_REQ')
+    local effect = requests ~= nil and requests.landingEffect ~= nil and requests.landingEffect(spellId) or nil
     caster:timer(3500, function(b)
         -- (it landed on the caster at least, or it is tried again, twice at most)
         if effect ~= nil and not b:hasStatusEffect(effect) and (attempt or 0) < 2 then
@@ -3496,145 +3495,179 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     end)
 end
 
--- (2026-12-09, one chat pipeline, step 1) the squad's request parser reads the line for the bots too (squad_requests.lua
--- R.parse with squad_requests_data.lua): the same words, shorthand ("snk", "d2", "prot"), tiers ("cure 4", "cure iv"),
--- bundles ("stealth"), status phrases ("im poisoned") and targets ("all haste", "haste all", "cure Lina") as the mates.
--- Each request it finds is handed to the bots' runner as the spell's own name with its target ("cure iv all",
--- "raise Tatako"). No tier asked: the best tier a bot of the party can cast, as a mate tries its best tier first. nil when
--- the parser finds no request (the line is read as before: a spell or ability by its full name).
-local function squadParserLines(player, text)
-    -- (squad_requests.lua is loaded by the module loader as the global SQUAD_REQ; a second require of it fails)
+-- (2026-12-09, one chat pipeline) a spell request a bot takes, handed to the bots' runner: the Teleport fee, the claims, then a
+-- spell for the enemy (on the monster), an area spell (cast on itself next to you, requestArea), everyone in turn (opts.group)
+-- or one target (requestRun). opts = { group, onItself, foe, quiet = no "sure" line (a later part of a request already
+-- answered) }. Used by a request read here (spellRequestWords) and by one the squad's dispatcher hands to a bot
+-- (xi.bots.requestUnit).
+local function requestDispatch(player, caster, spellId, spellName, target, opts)
+    local squad = xi.squad
     local requests = rawget(_G, 'SQUAD_REQ')
-    local okD, d = pcall(require, 'modules/custom/lua/squad_requests_data')
+    local group, onItself, foeSpell = opts.group, opts.onItself, opts.foe
+    requestAnswered = true
+
+    -- (v0.3.3, G11; extras: !sqreq more on) one price for a Teleport: a bot white mage that you shout for asks for gil, and the same Teleport asked in
+    -- party chat was free. Asked in party chat it now costs what the shout would have, paid when it casts.
     if
-        not okD or
-        type(requests) ~= 'table' or
-        type(requests.parse) ~= 'function' or
-        type(d) ~= 'table'
+        squad ~= nil and
+        squad.requestsMore ~= nil and
+        squad.requestsMore(player) and
+        teleOk and
+        tele ~= nil and
+        tele.priceForSpell ~= nil
     then
-        return nil
-    end
+        local fee, crag = tele.priceForSpell(spellId)
+        if fee ~= nil then
+            if player:getGil() < fee then
+                caster:timer(math.random(800, 1600), function(b)
+                    chat(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
+                end)
 
-    if type(requests.on) == 'function' and not requests.on(player) then
-        return nil
-    end
-
-    local members, bots = {}, {}
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        if member:getZoneID() == player:getZoneID() then
-            members[string.lower(member:getName())] = member
-            if member:getObjType() == xi.objType.TRUST then
-                members[string.lower(member:getPacketName())] = member -- (a squad mate goes by its own name)
-            elseif BotIsBot(member:getID()) then
-                bots[string.lower(member:getName())] = member
+                return true
             end
+
+            player:delGil(fee)
+            caster:addGil(fee)
+            spellName = spellName .. ' (' .. fee .. ' gil)'
         end
     end
 
-    local env =
+    if squad ~= nil and squad.requestClaim ~= nil then
+        squad.requestClaim(player, spellId, target)
+    end
+
+    local st = state[caster:getID()] or {}
+    state[caster:getID()] = st
+    st.partyWait = os.time() + 6 -- (its own party play waits for this cast)
+    local forYou = target:getID() == player:getID()
+    if foeSpell then
+        requestLog('%s asks %s on the %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(),
+            caster:checkDistance(target))
+        if not opts.quiet then
+            caster:timer(math.random(700, 1500), function(b)
+                chat(b, 4, string.format('%s on it', spellName))
+            end)
+        end
+
+        local foeRun =
+        {
+            casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
+            index = 1, tries = 0, rescanned = true, foe = true,
+        }
+        requestBegin(foeRun.casterId, function()
+            local c = GetPlayerByID(foeRun.casterId)
+            if c then
+                c:timer(300, function()
+                    requestRun(foeRun)
+                end)
+            end
+        end)
+
+        return true
+    end
+
+    -- (2026-12-07, manual test: "protectra" was answered and never cast) a spell that only goes on its caster and reaches the
+    -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you (requestArea)
+    if
+        not onItself and
+        type(SquadSpellOnCaster) == 'function' and
+        SquadSpellOnCaster(spellId)
+    then
+        st.requestUntil = os.time() + 3
+        claimForRequest(caster, spellId, { caster }, 10)
+        requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
+            caster:getName(), caster:checkDistance(player))
+        if not opts.quiet then
+            caster:timer(math.random(700, 1500), function(b)
+                chat(b, 4, string.format('sure, %s for everyone near me', spellName))
+            end)
+        end
+
+        local casterId, playerId = caster:getID(), player:getID()
+        requestBegin(casterId, function()
+            local c = GetPlayerByID(casterId)
+            local now = os.time()
+            if c then
+                c:timer(1500, function()
+                    requestArea(casterId, playerId, spellId, spellName, now)
+                end)
+            end
+        end)
+
+        return true
+    end
+
+    if group then
+        -- one cast per member, the asker first, worked down one at a time (requestRun)
+        local list = { player }
+        for _, member in pairs(player:getPartyWithTrusts() or {}) do
+            if
+                member:getID() ~= player:getID() and member:isAlive() and member:getZoneID() == player:getZoneID()
+            then
+                list[#list + 1] = member
+            end
+        end
+
+        local queue, names = {}, {}
+        for _, member in ipairs(list) do
+            queue[#queue + 1] = member:getID()
+            names[#names + 1] = member:getName()
+        end
+
+        st.partyWait = os.time() + 6 * #list + 4
+        st.requestUntil = os.time() + 12
+        claimForRequest(caster, spellId, list, 6 * #list + 10)
+        requestLog('%s asks %s for everyone, %s: %s', player:getName(), spellName, caster:getName(), table.concat(names, ', '))
+        if not opts.quiet then
+            caster:timer(math.random(700, 1500), function(b)
+                chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
+            end)
+        end
+
+        local run =
+        {
+            casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
+            index = 1, tries = 0, effect = requests ~= nil and requests.landingEffect ~= nil and requests.landingEffect(spellId) or nil,
+        }
+        requestBegin(run.casterId, function()
+            local c = GetPlayerByID(run.casterId)
+            if c then
+                c:timer(1500, function()
+                    requestRun(run)
+                end)
+            end
+        end)
+
+        return true
+    end
+
+    -- (one target: the same runner, so it waits its turn behind another request, stands up and waits out the recast)
+    claimForRequest(caster, spellId, { target }, 20)
+    requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
+    if not opts.quiet then
+        caster:timer(math.random(700, 1500), function(b)
+            chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
+        end)
+    end
+
+    local run =
     {
-        member = function(word)
-            return members[word]
-        end,
-
-        mate = function(word)
-            return bots[word]
-        end,
+        casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
+        index = 1, tries = 0, rescanned = true,
+        effect = requests ~= nil and requests.landingEffect ~= nil and requests.landingEffect(spellId) or nil,
+        -- (2026-12-09 test: "raise Mayaya" was taken, then Mayaya skipped as knocked out) a Raise goes on a fallen member
+        dead = target:isDead(),
     }
-    local intent = requests.parse(d, text, env)
-    if intent == nil then
-        return nil
-    end
-
-    local casters = {}
-    if intent.asked ~= nil then
-        casters[1] = intent.asked
-    else
-        for _, bot in pairs(bots) do
-            casters[#casters + 1] = bot
+    requestBegin(run.casterId, function()
+        local c = GetPlayerByID(run.casterId)
+        if c then
+            c:timer(800, function()
+                requestRun(run)
+            end)
         end
-    end
+    end)
 
-    -- the tier asked for, else the best one a bot of `list` can cast (it knows the spell and its job and level allow it:
-    -- requestCanCast, the runner's own test); nil when the family has no spell
-    local function tierFor(fam, key, list)
-        if fam == nil or fam.kind == 'food' or #(fam.spells or {}) == 0 then
-            return nil
-        end
-
-        local name = intent.tiers[key] and fam.spells[intent.tiers[key]] or nil
-        for i = #fam.spells, 1, -1 do
-            local id = name == nil and xi.magic.spell[fam.spells[i]] or nil
-            for _, caster in ipairs(list) do
-                if name == nil and id ~= nil and requestCanCast(caster, id) then
-                    name = fam.spells[i]
-                end
-            end
-        end
-
-        return name or fam.spells[1]
-    end
-
-    local lines = {}
-    for _, key in ipairs(intent.keys) do
-        local fam = d.FAMILIES[key]
-        if fam ~= nil and fam.kind == 'own' then
-            -- (2026-12-09, one chat pipeline) a spell that only lands on its caster (Blink, Stoneskin, Phalanx, Reraise): each
-            -- bot asked casts it on itself, as each squad mate asked does (squad_requests.lua R.run, kind 'own'): the bot you
-            -- named, the bots named after the spell ("stoneskin Belan"), else every bot of the party
-            local own = {}
-            if intent.asked ~= nil then
-                own[1] = intent.asked
-            end
-
-            for _, m in ipairs(intent.members) do
-                if intent.asked == nil and bots[string.lower(m:getName())] ~= nil then
-                    own[#own + 1] = m
-                end
-            end
-
-            if #own == 0 then
-                for _, bot in pairs(bots) do
-                    own[#own + 1] = bot
-                end
-            end
-
-            for _, bot in ipairs(own) do
-                local name = tierFor(fam, key, { bot })
-                local id = name and xi.magic.spell[name] or nil
-                if
-                    name ~= nil and
-                    (intent.asked ~= nil or (id ~= nil and requestCanCast(bot, id)))
-                then
-                    lines[#lines + 1] = string.format('%s %s', string.lower(bot:getName()), (string.lower(name):gsub('_', ' ')))
-                end
-            end
-        else
-            local name = tierFor(fam, key, casters)
-            if name ~= nil then
-                local words = string.lower(name):gsub('_', ' ')
-                local who = {}
-                if intent.group then
-                    who[#who + 1] = 'all'
-                end
-
-                for _, m in ipairs(intent.members) do
-                    who[#who + 1] = string.lower(m:getName())
-                end
-
-                if #who == 0 then
-                    who[1] = ''
-                end
-
-                for _, target in ipairs(who) do
-                    local line = string.format('%s %s %s', intent.asked and string.lower(intent.asked:getName()) or '', words, target)
-                    lines[#lines + 1] = line:match('^%s*(.-)%s*$')
-                end
-            end
-        end
-    end
-
-    return #lines > 0 and lines or nil
+    return true
 end
 
 local function spellRequestWords(player, text)
@@ -3849,180 +3882,69 @@ local function spellRequestWords(player, text)
         return true
     end
 
-    requestAnswered = true
-
-    -- (v0.3.3, G11; extras: !sqreq more on) one price for a Teleport: a bot white mage that you shout for asks for gil, and the same Teleport asked in
-    -- party chat was free. Asked in party chat it now costs what the shout would have, paid when it casts.
-    if
-        squad ~= nil and
-        squad.requestsMore ~= nil and
-        squad.requestsMore(player) and
-        teleOk and
-        tele ~= nil and
-        tele.priceForSpell ~= nil
-    then
-        local fee, crag = tele.priceForSpell(spellId)
-        if fee ~= nil then
-            if player:getGil() < fee then
-                caster:timer(math.random(800, 1600), function(b)
-                    chat(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
-                end)
-
-                return true
-            end
-
-            player:delGil(fee)
-            caster:addGil(fee)
-            spellName = spellName .. ' (' .. fee .. ' gil)'
-        end
-    end
-
-    if squad ~= nil and squad.requestClaim ~= nil then
-        squad.requestClaim(player, spellId, target)
-    end
-
-    local st = state[caster:getID()] or {}
-    state[caster:getID()] = st
-    st.partyWait = os.time() + 6 -- (its own party play waits for this cast)
-    local forYou = target:getID() == player:getID()
-    if foeSpell then
-        requestLog('%s asks %s on the %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(),
-            caster:checkDistance(target))
-        caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, string.format('%s on it', spellName))
-        end)
-
-        local foeRun =
-        {
-            casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
-            index = 1, tries = 0, rescanned = true, foe = true,
-        }
-        requestBegin(foeRun.casterId, function()
-            local c = GetPlayerByID(foeRun.casterId)
-            if c then
-                c:timer(300, function()
-                    requestRun(foeRun)
-                end)
-            end
-        end)
-
-        return true
-    end
-
-    -- (2026-12-07, manual test: "protectra" was answered and never cast) a spell that only goes on its caster and reaches the
-    -- party around it (Protectra, Shellra, the Bar-ra spells, a song) is cast on the bot itself, next to you (requestArea)
-    if
-        not onItself and
-        type(SquadSpellOnCaster) == 'function' and
-        SquadSpellOnCaster(spellId)
-    then
-        st.requestUntil = os.time() + 3
-        claimForRequest(caster, spellId, { caster }, 10)
-        requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
-            caster:getName(), caster:checkDistance(player))
-        caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, string.format('sure, %s for everyone near me', spellName))
-        end)
-
-        local casterId, playerId = caster:getID(), player:getID()
-        requestBegin(casterId, function()
-            local c = GetPlayerByID(casterId)
-            local now = os.time()
-            if c then
-                c:timer(1500, function()
-                    requestArea(casterId, playerId, spellId, spellName, now)
-                end)
-            end
-        end)
-
-        return true
-    end
-
-    if group then
-        -- one cast per member, the asker first, worked down one at a time (requestRun)
-        local list = { player }
-        for _, member in pairs(player:getPartyWithTrusts() or {}) do
-            if
-                member:getID() ~= player:getID() and member:isAlive() and member:getZoneID() == player:getZoneID()
-            then
-                list[#list + 1] = member
-            end
-        end
-
-        local queue, names = {}, {}
-        for _, member in ipairs(list) do
-            queue[#queue + 1] = member:getID()
-            names[#names + 1] = member:getName()
-        end
-
-        st.partyWait = os.time() + 6 * #list + 4
-        st.requestUntil = os.time() + 12
-        claimForRequest(caster, spellId, list, 6 * #list + 10)
-        requestLog('%s asks %s for everyone, %s: %s', player:getName(), spellName, caster:getName(), table.concat(names, ', '))
-        caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
-        end)
-
-        local okS, spell = pcall(GetSpell, spellId)
-        local run =
-        {
-            casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = queue,
-            index = 1, tries = 0, effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil,
-        }
-        requestBegin(run.casterId, function()
-            local c = GetPlayerByID(run.casterId)
-            if c then
-                c:timer(1500, function()
-                    requestRun(run)
-                end)
-            end
-        end)
-
-        return true
-    end
-
-    -- (one target: the same runner, so it waits its turn behind another request, stands up and waits out the recast)
-    claimForRequest(caster, spellId, { target }, 20)
-    requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
-    caster:timer(math.random(700, 1500), function(b)
-        chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
-    end)
-
-    local okS, spell = pcall(GetSpell, spellId)
-    local run =
-    {
-        casterId = caster:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName, queue = { target:getID() },
-        index = 1, tries = 0, rescanned = true,
-        effect = okS and spell and xi.effect[REQUEST_FAMILY_EFFECT[spell:getSpellFamily()] or ''] or nil,
-        -- (2026-12-09 test: "raise Mayaya" was taken, then Mayaya skipped as knocked out) a Raise goes on a fallen member
-        dead = target:isDead(),
-    }
-    requestBegin(run.casterId, function()
-        local c = GetPlayerByID(run.casterId)
-        if c then
-            c:timer(800, function()
-                requestRun(run)
-            end)
-        end
-    end)
-
-    return true
+    return requestDispatch(player, caster, spellId, spellName, target, { group = group, onItself = onItself, foe = foeSpell })
 end
 
+-- (2026-12-09, one chat pipeline) one part of a request the squad's dispatcher (squad_requests.lua R.run) gave to this bot after
+-- ranking every member, mate or bot alike: spellId on target (nil = you; the bot itself for a spell that only lands on its
+-- caster). Returns what SquadCastSpell returns for a squad mate: 'cast' (the bots' runner has it: it walks in, waits its turn
+-- and the recast, checks the landing and answers), 'unknown', 'notready' (not enough MP: a lower tier may do), 'notarget'
+-- or 'far' (over 50 yalms). quiet: no "sure" line.
+xi.bots.requestUnit = function(player, bot, spellId, target, spellName, quiet)
+    local ok, why = requestCanCast(bot, spellId)
+    if not ok then
+        return why == 'mp' and 'notready' or 'unknown'
+    end
 
--- a party chat line as a spell request: through the squad's parser first (squadParserLines), else word by word as before
+    local requests = rawget(_G, 'SQUAD_REQ')
+    local kind = type(SquadSpellKind) == 'function' and SquadSpellKind(spellId) or ''
+    local aim = target or player
+    if kind == 'enemy' then
+        aim = requests ~= nil and requests.foe ~= nil and requests.foe(player, bot) or nil
+        if aim == nil then
+            return 'notarget'
+        end
+    end
+
+    if bot:checkDistance(aim) > 50 then
+        return 'far'
+    end
+
+    local name = string.lower(tostring(spellName or '')):gsub('_', ' ')
+    requestAnswered = true
+    requestDispatch(player, bot, spellId, name, aim, { onItself = aim:getID() == bot:getID(), foe = kind == 'enemy', quiet = quiet })
+    return 'cast'
+end
+
+-- (2026-12-09, one chat pipeline) a bot answers a request it cannot do in its own words (squad_requests.lua report / say)
+xi.bots.requestReply = function(bot, text)
+    bot:timer(math.random(800, 1600), function(b)
+        chat(b, 4, text)
+    end)
+end
+
+-- a party chat line as a spell request: the squad's dispatcher reads it first (squad_requests.lua R.dispatch: the request
+-- words, shorthand, tiers, bundles, groups, need checks, and one ranking of every squad mate and bot of the party); when it was
+-- no such request, the line is read here as a spell by its own name ("dia", "utsusemi ichi", "protectra")
 local function spellRequest(player, text)
-    local lines = squadParserLines(player, text)
-    if lines == nil then
-        return spellRequestWords(player, text)
+    local requests = rawget(_G, 'SQUAD_REQ')
+    if
+        requests ~= nil and
+        requests.takeDispatched ~= nil and
+        requests.dispatch ~= nil
+    then
+        -- (the squad's handler read this packet first while a trust is out; else the dispatcher runs here)
+        local took = requests.takeDispatched(player, text)
+        if took == nil then
+            took = requests.dispatch(player, text)
+        end
+
+        if took then
+            return true
+        end
     end
 
-    local any = false
-    for _, line in ipairs(lines) do
-        any = spellRequestWords(player, line) or any
-    end
-
-    return any
+    return spellRequestWords(player, text)
 end
 
 -- (2026-12-06, parity audit: ability requests, as the mates' "provoke", "2hr") a job ability by name ("provoke", "berserk",

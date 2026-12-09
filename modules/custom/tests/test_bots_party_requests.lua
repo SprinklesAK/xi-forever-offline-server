@@ -360,5 +360,107 @@ xi.bots.partyOrder(player, 'haste ayame')
 pump()
 check(#casts == 1 and casts[1].on == ayame, '"haste Ayame": a bot may haste the mate')
 
+-----------------------------------
+-- step 4: one ranking and one dispatch for squad mates and bots (squad_requests.lua R.dispatch hands a bot its part through
+-- xi.bots.requestUnit)
+-----------------------------------
+local mateCasts, mateReports = {}, {}
+SquadCastSpell = function(p, mate, spellId, named)
+    mateCasts[#mateCasts + 1] = { by = mate, spell = spellId, on = named or p }
+    return 'cast'
+end
+
+xi.squad.onSpellCommand = function(p, mate, spellName, result)
+    mateReports[#mateReports + 1] = { by = mate, result = result }
+end
+
+local mateList = { ayame }
+SQUAD_LOGIC = { mates = function()
+    return mateList
+end }
+ayame.spells = { [S.HASTE] = true, [S.CURE_IV] = true }
+
+local function reset4()
+    reset()
+    clock = clock + 60
+    mateCasts, mateReports = {}, {}
+    belan.mp, kaya.mp, ayame.mp = 500, 500, 500
+    player.hp = 100
+end
+
+reset4()
+ayame.job, belan.job = 5, 3 -- (Haste: a Red Mage fits best, then a White Mage)
+check(R.pre(player, 'haste', false) == true, '"haste" is a request the dispatcher takes')
+pump()
+check(#mateCasts == 1 and mateCasts[1].by == ayame and #casts == 0, 'the Red Mage mate fits Haste best: she casts it, no bot does')
+xi.bots.partyOrder(player, 'haste')
+pump()
+check(#casts == 0, 'the bots\' handler of the same packet does not take the line a second time')
+
+reset4()
+ayame.job, belan.job = 3, 5
+R.pre(player, 'haste', false)
+pump()
+check(#mateCasts == 0 and #casts == 1 and casts[1].by == belan and casts[1].spell == S.HASTE,
+    'the Red Mage bot fits Haste best: the bot casts it (one ranking, mate or bot alike)')
+check(player.vars.GAMBIT_CLAIM_BY == belan:getID(), 'the bot\'s cast is claimed on the target for every other gambit engine')
+
+reset4()
+ayame.job, belan.job = 5, 5
+belan.mp, ayame.mp = 100, 400
+R.pre(player, 'haste', false)
+pump()
+check(#mateCasts == 1 and #casts == 0, 'the same role: the one with more MP casts (the mate)')
+check(player.vars.GAMBIT_CLAIM_BY == ayame:getID(), 'a mate\'s cast is claimed for the gambit engines too (GAMBIT_CLAIM_*)')
+
+reset4()
+belan.mp, ayame.mp = 400, 100
+R.pre(player, 'haste', false)
+pump()
+check(#mateCasts == 0 and #casts == 1 and casts[1].by == belan, 'the same role: the bot with more MP casts')
+
+reset4()
+ayame.job, belan.job = 5, 3
+player.hp = 50
+belan.spells[S.CURE_IV] = true
+R.pre(player, 'cure', false)
+pump()
+check(#mateCasts == 0 and #casts == 1 and casts[1].spell == S.CURE_IV, '"cure": the White Mage bot over the Red Mage mate, its best tier')
+belan.spells[S.CURE_IV] = nil
+
+reset4()
+mateList = {}
+R.pre(player, 'refresh', false)
+pump()
+local spoke = nil
+for _, line in ipairs(said) do
+    spoke = spoke or line.by
+end
+
+check(#casts == 0 and spoke ~= nil and BotIsBot(spoke:getID()), 'a request nobody can do: one bot answers why (it was silent)')
+mateList = { ayame }
+
+reset4()
+ayame.job, belan.job = 5, 3
+check(spellRequest(player, 'belan haste') == true, '"Belan haste" with no squad mate read first: the bots\' handler runs the dispatcher')
+pump()
+check(#mateCasts == 0 and #casts == 1 and casts[1].by == belan, '"Belan haste": the bot named casts it, whatever the ranking')
+
+-- one landing table: the spell's name, else its family (xi.magic.spellFamily)
+local realGetSpell = GetSpell
+GetSpell = function(id)
+    local spell = realGetSpell(id)
+    spell.getSpellFamily = function()
+        return id == S.PROTECTRA_II and xi.magic.spellFamily.PROTECTRA or 0
+    end
+
+    return spell
+end
+
+check(R.landingEffect(S.PROTECTRA_II) == xi.effect.PROTECT, 'Protectra II proves itself by Protect (its family)')
+check(R.landingEffect(S.HASTE, 'haste') == xi.effect.HASTE, 'Haste by its name')
+check(R.landingEffect(S.CURE) == nil, 'Cure leaves no effect to look for')
+GetSpell = realGetSpell
+
 io.write(string.format('test_bots_party_requests: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)
