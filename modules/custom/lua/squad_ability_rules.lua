@@ -15,8 +15,8 @@
 -- Other player conditions (learned rolls, pets present, Arts, quests) are NOT applied here (U13 scope).
 --
 -- Everything fails closed: no table, an old or broken table, a row missing, or (for merit abilities) no
--- SquadOwnerMerit, and the ability is not used. Bots are not affected: a bot's profile (xi.squad.profileFor) has no
--- player owner, and bots act through the server's own player checks with their own character data.
+-- SquadOwnerMerit, and the ability is not used. An engine-run bot or the player with !gambits on is checked with its own
+-- merits (its stand-in's meritOwner, gambits_member.lua).
 -- The data is squad_ja_jobs_data.lua, made from sql/abilities.sql by dev/gambits-v2-squad/make_squad_ja_jobs.py.
 -- This file defines no globals.
 -----------------------------------
@@ -194,6 +194,12 @@ end
 
 -- The owner of a squad mate, or nil (a bot's profile recorder, or a mob without a player master)
 function A.ownerOf(mob)
+    -- (2026-12-09, the member layer) a bot's or your stand-in (gambits_member.lua M.proxy) names the character whose merits
+    -- count; a squad mate's are its master's
+    if type(mob) == 'table' and mob.meritOwner ~= nil then
+        return mob.meritOwner
+    end
+
     local master = mob:getMaster()
     if master == nil or type(master) == 'number' or type(master) == 'boolean' then
         return nil

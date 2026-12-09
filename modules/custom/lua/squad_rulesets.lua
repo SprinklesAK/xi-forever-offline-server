@@ -2014,7 +2014,10 @@ function R.command(player, squad, slotArg, choiceArg, deps)
 
     if choice == 'off' or choice == 'none' or choice == '0' then
         R.select(player, mate.id, mate.mjob, nil)
-        say(player, string.format('%s uses its %s job rules again. Call it again to apply (Apply now).', mate.name, jobName))
+        -- (2026-12-09, the member layer) a bot or you takes it at once (or at your next check): no "call it again"
+        say(player, string.format('%s uses its %s job rules again. %s', mate.name, jobName,
+            (mate.bot or mate.me) and string.format('It applies %s.', require('modules/custom/lua/squad_members').rebuild(player, mate)) or
+                'Call it again to apply (Apply now).'))
         return
     end
 
@@ -2031,8 +2034,10 @@ function R.command(player, squad, slotArg, choiceArg, deps)
     end
 
     R.select(player, mate.id, mate.mjob, set)
-    say(player, string.format('%s (%s) now follows Rule Set %d, %s [%s]. Call it again to apply (Apply now).',
-        mate.name, jobName, set.num, set.name, set.id))
+    say(player, string.format('%s (%s) now follows Rule Set %d, %s [%s]. %s',
+        mate.name, jobName, set.num, set.name, set.id,
+        (mate.bot or mate.me) and string.format('It applies %s.', require('modules/custom/lua/squad_members').rebuild(player, mate)) or
+            'Call it again to apply (Apply now).'))
 end
 
 return R

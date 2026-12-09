@@ -7694,8 +7694,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     then
         local rec = (xi.squad.botMember ~= nil and xi.squad.botMember(player, arg1) or nil)
         if rec ~= nil then
-            rec.entity:setLocalVar('GAMBIT_REBUILD', rec.entity:getLocalVar('GAMBIT_REBUILD') + 1)
-            say(player, string.format('%s takes its new settings now.', rec.name))
+            -- (2026-12-09, the member layer) a bot's rules go in again at once; you take them at your next check
+            say(player, string.format('%s takes the new settings %s.', rec.name, require('modules/custom/lua/squad_members').rebuild(player, rec)))
             return
         end
     end
@@ -7785,7 +7785,21 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end)
         end
 
-        if #out == 0 and #addonSkipped == 0 then
+        -- (2026-12-09, the member layer) the bots of your party and you (with !gambits on) take the new settings too: a bot's
+        -- rules go in again at once, yours at your next check (squad_members.lua M.rebuild)
+        local membersTaken = 0
+        local membersLayer = require('modules/custom/lua/squad_members')
+        for _, rec in ipairs(membersLayer.records(player)) do
+            if
+                membersLayer.kindOf(rec) ~= 'mate' and
+                membersLayer.engineOn(membersLayer.entity(player, rec))
+            then
+                membersLayer.rebuild(player, rec)
+                membersTaken = membersTaken + 1
+            end
+        end
+
+        if #out == 0 and #addonSkipped == 0 and membersTaken == 0 then
             say(player, 'None of your squad mates are out.')
         end
 
@@ -8937,8 +8951,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         secs = math.floor(secs)
         player:setCharVar('SQUAD_DELAY_' .. mate.id, secs)
         player:setCharVar('SQUAD_DELAYSET_' .. mate.id, 1)
-        say(player, string.format('%s %s. Dismiss and call them again to apply it.', mate.name,
-            secs == 0 and 'joins fights right away' or ('waits ' .. secs .. (secs == 1 and ' second' or ' seconds') .. ' before joining a fight')))
+        -- (2026-12-09, the member layer) a bot or you takes it at once (or at your next check): no "call them again"
+        say(player, string.format('%s %s. %s', mate.name,
+            secs == 0 and 'joins fights right away' or ('waits ' .. secs .. (secs == 1 and ' second' or ' seconds') .. ' before joining a fight'),
+            (mate.bot or mate.me) and string.format('It applies %s.', require('modules/custom/lua/squad_members').rebuild(player, mate)) or
+                'Dismiss and call them again to apply it.'))
         return
     elseif action == 'range' then
         -- How far this mate stands from the monster: !squad range <slot> melee | close | near | mid | long | far | auto (auto = its
@@ -8951,7 +8968,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         player:setCharVar('SQUAD_RANGE_' .. mate.id, choice)
-        say(player, string.format('%s now fights %s. Dismiss and call them again to apply it.', mate.name, SQUAD_RANGE_SPEC.text[choice]))
+        say(player, string.format('%s now fights %s. %s', mate.name, SQUAD_RANGE_SPEC.text[choice],
+            (mate.bot or mate.me) and string.format('It applies %s.', require('modules/custom/lua/squad_members').rebuild(player, mate)) or
+                'Dismiss and call them again to apply it.'))
         return
     elseif action == 'restfight' or action == 'rf' then
         -- (F18, 2026-11-27) Rest in fights: !squad restfight <slot> off | <10-90>. Below that MP % the mate may stay out of a

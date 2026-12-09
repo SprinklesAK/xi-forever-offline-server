@@ -123,7 +123,9 @@ end
 
 function M.proxy(bot, leader)
     local id = M.memberId(bot, leader)
-    local proxy = { tuning = { mobMods = {} } }
+    -- meritOwner: whose merits decide its merit abilities (squad_ability_rules.lua A.ownerOf): the character itself, not
+    -- the leader getMaster answers with (2026-12-09 audit: a bot's merit abilities were judged by the player's merits)
+    local proxy = { tuning = { mobMods = {} }, meritOwner = bot }
     for _, name in ipairs(FORWARD) do
         proxy[name] = function(_, ...)
             return bot[name](bot, ...)

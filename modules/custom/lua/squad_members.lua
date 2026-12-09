@@ -16,8 +16,8 @@
 --   members.present(player)            { { rec = rec, entity = entity }, ... } for every member here
 --   members.engineOn(entity)           true while the gambit engine runs it (a summoned mate always)
 --   members.isSquadMember(entity)      plays by the squad's rules: a squad mate or an engine-run bot (never a player)
---   members.whenApplied(rec)           when a changed setting reaches it: 'now', 'next fight' or 'when called'
---   members.rebuild(player, rec)       a changed setting reaches it at once where it can; returns members.whenApplied's text
+--   members.whenApplied(player, rec)   when a changed setting reaches it, in words ('now', 'when it is called again' ...)
+--   members.rebuild(player, rec)       a changed setting reaches it at once where it can (a bot: now); returns the words
 -----------------------------------
 xi = xi or {}
 xi.squad = xi.squad or {}
@@ -170,24 +170,39 @@ function members.isSquadMember(entity)
     return ok and yes == true
 end
 
-function members.whenApplied(rec)
-    if members.kindOf(rec) == 'mate' then
-        return 'when called'
+-- when a changed setting reaches the member, as words for the chat and the editor
+function members.whenApplied(player, rec)
+    local kind = members.kindOf(rec)
+    if kind == 'mate' then
+        return 'when it is called again'
     end
 
-    return 'next fight'
+    local entity = members.entity(player, rec)
+    if kind == 'me' then
+        return members.engineOn(entity) and 'in a few seconds' or 'when you turn !gambits on'
+    end
+
+    return entity ~= nil and 'now' or 'when it is back in your zone'
 end
 
--- a bot or the player takes changed settings when its rules are put in again (bots_party.lua P.engineDrives, gambits_player.lua):
--- GAMBIT_REBUILD makes the next pass do it; a mate takes them when it is called again
+-- (2026-12-09) a changed setting reaches a bot at once: its rules are put in again now (bots_party.lua P.engineDrives, the
+-- step its brain runs in a fight), not at its next fight; you take it at your next check (gambits_player.lua); a mate
+-- when it is called again. Returns members.whenApplied's words.
 function members.rebuild(player, rec)
     local entity = members.entity(player, rec)
     if members.kindOf(rec) == 'mate' or entity == nil then
-        return members.whenApplied(rec)
+        return members.whenApplied(player, rec)
     end
 
     entity:setLocalVar('GAMBIT_REBUILD', entity:getLocalVar('GAMBIT_REBUILD') + 1)
-    return members.whenApplied(rec)
+    if members.kindOf(rec) == 'bot' then
+        local ok, P = pcall(require, 'modules/custom/lua/bots_party')
+        if ok and type(P) == 'table' and type(P.engineDrives) == 'function' then
+            pcall(P.engineDrives, entity, player)
+        end
+    end
+
+    return members.whenApplied(player, rec)
 end
 
 xi.squad.members = members

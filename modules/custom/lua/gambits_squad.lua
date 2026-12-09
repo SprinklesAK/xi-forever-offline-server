@@ -1746,7 +1746,8 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
 end
 
 -- The job abilities a mate may use by the U13 rules (the same A.reason squad.lua's addGambit applies when it is called)
-function G.mateAbilities(player, mjob, main, sub, subLevel)
+-- meritOwner: whose merits count (the bot itself for a bot; you for a mate or yourself)
+function G.mateAbilities(player, mjob, main, sub, subLevel, meritOwner)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
@@ -1761,7 +1762,7 @@ function G.mateAbilities(player, mjob, main, sub, subLevel)
         names[id] = names[id] or name
     end
 
-    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = player }
+    local m = { job = mjob, level = main, subJob = sub, subLevel = subLevel, owner = meritOwner or player }
     local rows = {}
     for id, row in pairs(data.abilities) do
         if type(row) == 'table' and (row[1] == mjob or (sub ~= 0 and row[1] == sub)) and id < 512 and id ~= 55 and names[id]
@@ -1818,7 +1819,7 @@ requests.catm = function(player, w)
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
         healer, go)
-    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
+    lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel, mate.bot and mate.entity or nil)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
 end
@@ -1850,7 +1851,7 @@ requests.chk = function(player, w)
     end
 
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = player }
+                owner = mate.bot and mob or player } -- (2026-12-09) a bot's merit abilities by its own merits
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)
@@ -2297,6 +2298,10 @@ local function wxMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the WS gear set file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
+    elseif mate.me or mate.bot then
+        -- (2026-12-09 audit) a WS gear set is squad gear a mate swaps into; you and bots wear your real gear (an older editor
+        -- still shows the section: the server refuses instead of storing a set nothing uses)
+        G.reply(player, w[2], 'err', 'notmate', 'WS gear sets are for squad mates')
     else
         return Wx, mate
     end
