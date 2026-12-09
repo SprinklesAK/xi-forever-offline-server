@@ -9,8 +9,13 @@
 -- The effects are the items' own (scripts/items/bottle_of_*_juice.lua): Refresh of the same power and length.
 -- What each mate carries is kept on your character (char var '[SqJ]<mate id>:<item id>').
 -- In game: !squad juice shows what each mate carries.
+-- (2026-12-09, behaviour library) a bot of your party runs the same tick (bots_party.lua P.memberTick): the same mark and
+-- the same choice (the most MP it carries), from its own bag, drunk as a player drinks it (squad_members.lua). Nothing is
+-- free for a bot: unlimited juice is for squad mates.
 -----------------------------------
 local juice = {}
+
+local members = require('modules/custom/lua/squad_members')
 
 juice.MP_BELOW   = 70    -- drinks when its MP is below this many percent
 juice.CHECK_SECS = 3     -- looks at most this often
@@ -97,7 +102,7 @@ function juice.onTrade(player, owner, trust, offer, say)
         return bags.onTrade(player, owner, trust, offer, info.name, say) -- into the mate's bag
     end
 
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a trade to a squad mate
     local count = math.max(1, tonumber(offer.quantity) or 1)
     if mateId == 0 or not player:delItemAt(offer.itemId, count, xi.inv.INVENTORY, offer.slot) then
         say('failed')
@@ -113,12 +118,12 @@ function juice.onTrade(player, owner, trust, offer, say)
 end
 
 -- the best juice it carries (the most MP in total), else the free one for its level when that switch is on
-local function pick(owner, mob)
-    local mateId = mob:getLocalVar('SQUAD_ID')
+-- (behaviour library) carried: a bot's own bag (members.carried); nothing is free for it
+local function pick(owner, mob, carried)
     local bestId, bestMp = nil, -1
-    for itemId, n in pairs(juice.stock(owner, mateId)) do
+    for itemId, n in pairs(carried or juice.stock(owner, members.idOf(mob))) do
         local info = juice.items[itemId]
-        local mp = info.power * info.duration
+        local mp = info and info.power * info.duration or -1
         if n > 0 and mp > bestMp then
             bestId, bestMp = itemId, mp
         end
@@ -128,7 +133,7 @@ local function pick(owner, mob)
         return bestId, false
     end
 
-    if freeOn() and not (bags and bags.mode(owner)) then -- (bag mode: nothing is free)
+    if carried == nil and freeOn() and not (bags and bags.mode(owner)) then -- (bag mode: nothing is free)
         local level, freeId = mob:getMainLvl(), nil
         for _, tier in ipairs(juice.freeTiers) do
             if level >= tier.from then
@@ -150,7 +155,8 @@ function juice.applyEffect(mob, info)
     end
 end
 
--- every AI tick of a squad mate (squad.lua's TICK listener)
+-- every AI tick of a squad mate (squad.lua's TICK listener), and of a bot of your party (bots_party.lua P.memberTick).
+-- true when it drank.
 function juice.tick(mob)
     local now = os.time()
     if now < mob:getLocalVar('SQUAD_JUICE_AT') then
@@ -159,28 +165,39 @@ function juice.tick(mob)
 
     mob:setLocalVar('SQUAD_JUICE_AT', now + juice.CHECK_SECS)
 
-    local owner = mob:getMaster()
+    local owner = members.ownerOf(mob)
     if owner == nil or owner:getObjType() ~= xi.objType.PC or not mob:isAlive() or mob:getMaxMP() <= 0 then
-        return
+        return false
     end
 
     if mob:getLocalVar('SQUAD_IDLE') == 1 or mob:getMPP() >= juice.MP_BELOW or mob:hasStatusEffect(xi.effect.REFRESH) then
-        return
+        return false
     end
 
-    local itemId, free = pick(owner, mob)
+    local carried = members.carried(mob)
+    local itemId, free = pick(owner, mob, carried)
     local info = itemId and juice.items[itemId]
     if info == nil then
-        return
+        return false
+    end
+
+    if carried ~= nil then
+        -- a bot drinks it as a player does: the bottle's own script, and one is gone from its bag
+        if not members.useCarried(mob, itemId) then
+            return false
+        end
+
+        juice.tellDrunk(owner, mob, info, false, carried[itemId] - 1)
+        return true
     end
 
     -- bag mode: the bottle leaves the bag first; if the bag refuses, the mate has not drunk anything
     local bagged, left = bags ~= nil and bags.mode(owner), nil
     if bagged then
-        local took, n = bags.use(owner, mob:getLocalVar('SQUAD_ID'), itemId)
+        local took, n = bags.use(owner, members.idOf(mob), itemId)
         if not took then
             bags.complain(owner, mob, n)
-            return
+            return false
         end
 
         left = n
@@ -189,11 +206,17 @@ function juice.tick(mob)
     juice.applyEffect(mob, info)
 
     if not free and not bagged then
-        local name = varName(mob:getLocalVar('SQUAD_ID'), itemId)
+        local name = varName(members.idOf(mob), itemId)
         left = math.max(0, owner:getCharVar(name) - 1)
         owner:setCharVar(name, left)
     end
 
+    juice.tellDrunk(owner, mob, info, free, left)
+    return true
+end
+
+-- the member says what it drank, and how many it has left
+function juice.tellDrunk(owner, mob, info, free, left)
     local who = mob:getPacketName()
     local text
     if free then

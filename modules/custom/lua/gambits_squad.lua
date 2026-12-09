@@ -1851,7 +1851,8 @@ requests.chk = function(player, w)
     end
 
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = mate.bot and mob or player } -- (2026-12-09) a bot's merit abilities by its own merits
+                owner = mate.bot and mob or player, -- (2026-12-09) a bot's merit abilities by its own merits
+                me = mate.me == true } -- (2026-12-09) no Use item, Blood Pact or pet command rule for you
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)

@@ -13,8 +13,13 @@
 -- says when. Levels 1-2 keep them in the medicine counters ([SqM], filled by trading), level 3 in the bag.
 -- The map server (gambits_container.cpp, G_REACTION::ITEM) asks through the listener SQUAD_ITEM_REQUEST; the answer is the
 -- mate's local var SQUAD_ITEM_USED (1 = used). A library: squad.lua requires it.
+-- (2026-12-09, behaviour library) a bot of your party runs the same rules: its rule build puts this listener on the bot, and
+-- the item comes out of the bot's own bag, used as a player uses it (squad_members.lua members.useCarried: the item's own
+-- script, one item at a time).
 -----------------------------------
 local U = {}
+
+local members = require('modules/custom/lua/squad_members')
 
 local meds  = require('modules/custom/lua/squad_meds')
 local juice = require('modules/custom/lua/squad_juice')
@@ -87,12 +92,25 @@ function U.useful(mob, itemId)
     return false
 end
 
+-- the member says what it used, and how many it has left
+local function tellUsed(owner, mob, itemId, left)
+    mob:setLocalVar('SQUAD_ITEM_TOLD_' .. itemId, 0)
+    local text
+    if left == 0 then
+        text = string.format('*uses %s* That was my last one.', label(itemId))
+    else
+        text = string.format('*uses %s* (%d left)', label(itemId), left)
+    end
+
+    owner:printToPlayer(text, 4, mob:getPacketName())
+end
+
 -- Uses the item on the mate. true = used (gone from its stock), false + why.
 -- deps (tests only) = { script = function(itemId) -> table with onItemUse }
 function U.use(mob, itemId, deps)
     deps = deps or {}
-    local owner = mob:getMaster()
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local owner = members.ownerOf(mob)
+    local mateId = members.idOf(mob)
     if owner == nil or mateId == 0 or not mob:isAlive() then
         return false, 'nomate'
     end
@@ -110,16 +128,29 @@ function U.use(mob, itemId, deps)
         return false, 'useless'
     end
 
-    local stock = med and meds.stock(owner, mateId) or juice.stock(owner, mateId)
+    -- (behaviour library) a bot's own bag, else the squad's stock for the mate
+    local carried = members.carried(mob)
+    local stock = carried or (med and meds.stock(owner, mateId) or juice.stock(owner, mateId))
     if (stock[itemId] or 0) <= 0 then
         local text = string.format('%s has no %s %s.', mob:getPacketName(), label(itemId),
-            bags.mode(owner) and 'in its bag' or 'left (trade it some)')
+            (carried ~= nil or bags.mode(owner)) and 'in its bag' or 'left (trade it some)')
         if mob:getLocalVar('SQUAD_ITEM_TOLD_' .. itemId) == 0 then
             mob:setLocalVar('SQUAD_ITEM_TOLD_' .. itemId, 1)
             owner:printToPlayer(text, xi.msg.channel.SYSTEM_3)
         end
 
         return false, 'none'
+    end
+
+    if carried ~= nil then
+        -- a bot uses it as a player does: the item's own script, and one is gone from its bag
+        local used, why = members.useCarried(mob, itemId)
+        if not used then
+            return false, why
+        end
+
+        tellUsed(owner, mob, itemId, stock[itemId] - 1)
+        return true
     end
 
     local script = nil
@@ -157,15 +188,7 @@ function U.use(mob, itemId, deps)
         juice.applyEffect(mob, drink)
     end
 
-    mob:setLocalVar('SQUAD_ITEM_TOLD_' .. itemId, 0)
-    local text
-    if left == 0 then
-        text = string.format('*uses %s* That was my last one.', label(itemId))
-    else
-        text = string.format('*uses %s* (%d left)', label(itemId), left)
-    end
-
-    owner:printToPlayer(text, 4, mob:getPacketName())
+    tellUsed(owner, mob, itemId, left)
     return true
 end
 

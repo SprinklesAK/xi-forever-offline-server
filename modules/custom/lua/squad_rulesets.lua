@@ -1562,6 +1562,13 @@ function R.unusableReason(rule, m)
 
     local action = rule.action
     local kind, name = action[1], action[2]
+    -- (2026-12-09, behaviour library) you with !gambits on (m.me): your items, your avatar and your pet stay your own. The
+    -- squad's code would call an avatar or a pet for you without the real ability, and a bot's item use refuses a player, so
+    -- such a rule is left out for you (the editor's check says so)
+    if m.me and (kind == 'item' or kind == 'pact' or kind == 'pet') then
+        return 'Use item, Blood Pact and pet command rules are for squad mates and bots, not for you'
+    end
+
     -- Spells: only the NAME is checked here. A known spell is not guaranteed to be castable by this mate at its level
     -- (or from its sub job); that is left to the engine (spell::CanUseSpell in gambits_container.cpp), as for job rules.
     local magic = type(xi) == 'table' and rawget(xi, 'magic') or nil
@@ -1907,7 +1914,7 @@ function R.forMob(mob)
     local jobId = mob:getMainJob()
     -- owner = the player whose merits count for merit abilities (U13)
     local m = { job = jobId, level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = master }
+                owner = master, me = mateId == xi.squad.MEMBER_ID_ME }
     local function stock(fb, droppedOfChosen)
         local set, dropped = R.stockFor(m)
         -- (2026-12-08) the Stock set's own left-out rows are not counted as "skipped": it holds rows for several sub jobs and

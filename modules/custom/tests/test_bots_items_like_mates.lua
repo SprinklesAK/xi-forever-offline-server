@@ -1,6 +1,9 @@
--- (2026-12-08) bots use items like squad mates (bots_party.lua P.upkeep): HP potions and ethers only through a "Use item"
--- rule (no automatic use); juices when MP is low and no Refresh is on, in a fight or out of it; food and medicines in a
--- fight. The real bots_party.lua, squad_juice.lua and bots_consumables.lua are loaded with stand-ins for the engine.
+-- (2026-12-08) bots use items like squad mates: HP potions and ethers only through a "Use item" rule (no automatic use);
+-- juices when MP is low and no Refresh is on, in a fight or out of it; food in a fight (bots_party.lua P.upkeep).
+-- (2026-12-09, behaviour library) juices and medicines are the squad mates' own ticks (squad_juice.lua, squad_meds.lua through
+-- bots_party.lua P.memberTick), from the bot's own bag (squad_members.lua): medicines in or out of a fight, the one made for
+-- the status first, Echo Drops only for a caster. The real bots_party.lua, squad_juice.lua, squad_meds.lua,
+-- squad_members.lua and bots_consumables.lua are loaded with stand-ins for the engine.
 --   luajit test_bots_items_like_mates.lua <server root>
 local server = assert(arg[1], 'usage: test_bots_items_like_mates.lua <server root>')
 local lua = string.format('%s/modules/custom/lua', server)
@@ -20,22 +23,52 @@ os.time = function()
     return clock
 end
 
+GetSystemTime = function()
+    return clock
+end
+
 print = function()
 end
 
 dofile(string.format('%s/scripts/globals/gambits.lua', server))
 xi = rawget(_G, 'xi') or {}
-xi.objType = { PC = 1, MOB = 2 }
+xi.objType = { PC = 1, MOB = 2, TRUST = 4 }
 xi.squad = { profileFor = function()
     return {}
 end }
 
-xi.job = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, SCH = 20, PUP = 18 }
+xi.job = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, SCH = 20, PUP = 18, SMN = 15 }
 xi.inv = { INVENTORY = 0 }
-xi.effect = { FOOD = 251, REFRESH = 43, SILENCE = 6 }
+xi.effect = { FOOD = 251, REFRESH = 43, SILENCE = 6, POISON = 3 }
 xi.msg = { channel = { SYSTEM_3 = 29 } }
+xi.animation = { HEALING = 33 }
 
-local potion, ether, orange, melon, echo, food = 4112, 4128, 4422, 4424, 4151, 4266
+local potion, ether, orange, melon, echo, food, antidote, remedy = 4112, 4128, 4422, 4424, 4151, 4266, 4148, 4155
+
+BotIsBot = function(id)
+    return id >= 1000
+end
+
+-- the party leader the bots play for (their GAMBIT_LEADER): the "*uses X* (n left)" lines go to it
+local said = {}
+local leader = { getPartyWithTrusts = function()
+    return {}
+end }
+function leader:getObjType()
+    return xi.objType.PC
+end
+
+function leader:getID()
+    return 1
+end
+
+function leader:printToPlayer(text, channel, name)
+    said[#said + 1] = { text = text, name = name }
+end
+
+GetPlayerByID = function(id)
+    return id == 1 and leader or nil
+end
 
 -- BotUseItem: the item the bot uses, taken out of its bag
 local used = {}
@@ -49,9 +82,41 @@ end
 _G.bots = {}
 local function entity(t)
     local e = { id = t.id, job = t.job or xi.job.BLM, bag = t.bag or {}, hpp = t.hpp or 100, mpp = t.mpp or 100,
-        maxMp = t.maxMp or 300, engaged = t.engaged ~= false, effects = t.effects or {}, vars = {} }
+        maxMp = t.maxMp or 300, engaged = t.engaged ~= false, effects = t.effects or {}, vars = { GAMBIT_LEADER = 1 } }
     function e:getID()
         return self.id
+    end
+
+    function e:getObjType()
+        return xi.objType.PC
+    end
+
+    function e:getPacketName()
+        return 'Bot'
+    end
+
+    function e:getSubJob()
+        return 0
+    end
+
+    function e:getMainLvl()
+        return 50
+    end
+
+    function e:getAnimation()
+        return 0
+    end
+
+    function e:getGambitsEnabled()
+        return true
+    end
+
+    function e:getMP()
+        return math.floor(self.maxMp * self.mpp / 100)
+    end
+
+    function e:getZoneID()
+        return 100
     end
 
     function e:getMainJob()
@@ -105,6 +170,8 @@ local function entity(t)
                 return id
             end, getSlotID = function()
                 return i
+            end, getQuantity = function()
+                return 1
             end }
         end
 
@@ -113,13 +180,6 @@ local function entity(t)
 
     _G.bots[e.id] = e
     return e
-end
-
--- squad_meds.lua: Echo Drops cure Silence; no healer near
-package.preload['modules/custom/lua/squad_meds'] = function()
-    return { GRACE_SECS = 8, items = { [echo] = { name = 'Echo Drops', cures = { 'SILENCE' } } }, healerNear = function()
-        return false
-    end }
 end
 
 package.preload['modules/custom/lua/squad_bags'] = function()
@@ -135,15 +195,14 @@ package.preload['modules/custom/lua/squad_rulesets'] = function()
 end
 
 local P = dofile(string.format('%s/bots_party.lua', lua))
-local leader = { getPartyWithTrusts = function()
-    return {}
-end }
 
--- one upkeep turn on a fresh state, a little later each time
+-- one think on a fresh state, a little later each time: the mates' ticks (juices, medicines), then the bot's own upkeep (food)
 local function turn(bot, st)
     clock = clock + 10
     used = {}
-    P.upkeep(bot, st or {}, leader)
+    st = st or {}
+    P.memberTick(bot, st)
+    P.upkeep(bot, st)
     return used[1]
 end
 
@@ -176,9 +235,17 @@ check(turn(b) == food, 'in a fight with no food on: eats')
 b = entity({ id = 1010, job = xi.job.WAR, maxMp = 0, engaged = false, bag = { food } })
 check(turn(b) == nil, 'out of a fight: does not eat')
 
--- 4. a medicine for a status it has, in a fight (no healer near: at once)
-b = entity({ id = 1011, job = xi.job.WAR, maxMp = 0, bag = { potion, echo }, effects = { [xi.effect.SILENCE] = true } })
-check(turn(b) == echo, 'silenced: uses its Echo Drops')
+-- 4. a medicine for a status it has, as a squad mate (squad_meds.lua: no healer near: at once)
+b = entity({ id = 1011, bag = { potion, echo }, effects = { [xi.effect.SILENCE] = true } })
+check(turn(b) == echo, 'a silenced Black Mage: uses its Echo Drops')
+check(said[#said] ~= nil and said[#said].name == 'Bot' and said[#said].text:find('Echo Drops', 1, true) ~= nil,
+    'it says so in party chat, as a mate ("*uses Echo Drops*")')
+b = entity({ id = 1014, job = xi.job.WAR, maxMp = 0, bag = { echo }, effects = { [xi.effect.SILENCE] = true } })
+check(turn(b) == nil, 'a silenced Warrior keeps its Echo Drops (Silence matters only to a caster, as for a mate)')
+b = entity({ id = 1015, job = xi.job.WAR, maxMp = 0, engaged = false, bag = { antidote }, effects = { [xi.effect.POISON] = true } })
+check(turn(b) == antidote, 'poisoned after the fight: uses its Antidote (not only while engaged)')
+b = entity({ id = 1016, bag = { remedy, echo }, effects = { [xi.effect.SILENCE] = true } })
+check(turn(b) == echo, 'Echo Drops before a Remedy for Silence (squad_meds.lua meds.order)')
 
 -- 5. one item at a time: a use 5 s ago holds the next one
 b = entity({ id = 1012, mpp = 50, bag = { orange } })

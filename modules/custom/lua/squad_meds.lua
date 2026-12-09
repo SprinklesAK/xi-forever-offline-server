@@ -15,8 +15,13 @@
 -- (Holy Water's chance against Doom included). What each mate carries is kept on your character (char var
 -- '[SqM]<mate id>:<item id>'). In game: !squad meds shows what each mate carries.
 -- A library (no globals, registers nothing): squad.lua requires it as xi.squad.meds, as it does squad_juice.lua.
+-- (2026-12-09, behaviour library) a bot of your party runs the same tick (bots_party.lua P.memberTick): the same choice
+-- (meds.choose: the medicine made for the status first, Silence only for a caster, Doom at once, the healers' grace), in or
+-- out of a fight; the medicine comes out of the bot's own bag and is used as a player uses it (squad_members.lua).
 -----------------------------------
 local meds = {}
+
+local members = require('modules/custom/lua/squad_members')
 
 meds.CHECK_SECS = 2  -- looks at most this often
 meds.GRACE_SECS = 8  -- with a healer who could cure it: waits this long first
@@ -122,7 +127,7 @@ function meds.onTrade(player, owner, trust, offer, say)
         return bags.onTrade(player, owner, trust, offer, info.name, say) -- into the mate's bag
     end
 
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a trade to a squad mate
     local count = math.max(1, tonumber(offer.quantity) or 1)
     if mateId == 0 or not player:delItemAt(offer.itemId, count, xi.inv.INVENTORY, offer.slot) then
         say('failed')
@@ -229,7 +234,21 @@ local function itemScript(script)
     return ok and type(obj) == 'table' and type(obj.onItemUse) == 'function' and obj or nil
 end
 
--- every AI tick of a squad mate (squad.lua's TICK listener)
+-- the member says which medicine it used, and how many it has left
+function meds.tellUsed(owner, mob, info, left)
+    local text
+    if left == 0 then
+        text = string.format('*uses %s* That was my last %s!', info.name, info.name)
+    elseif left == 1 then
+        text = string.format('*uses %s* Only one %s left.', info.name, info.name)
+    else
+        text = string.format('*uses %s* (%d left)', info.name, left)
+    end
+
+    owner:printToPlayer(text, 4, mob:getPacketName())
+end
+
+-- every AI tick of a squad mate (squad.lua's TICK listener), and of a bot of your party (bots_party.lua P.memberTick)
 function meds.tick(mob)
     local now = os.time()
     if now < mob:getLocalVar('SQUAD_MEDS_AT') then
@@ -238,13 +257,15 @@ function meds.tick(mob)
 
     mob:setLocalVar('SQUAD_MEDS_AT', now + meds.CHECK_SECS)
 
-    local owner = mob:getMaster()
+    local owner = members.ownerOf(mob)
     if owner == nil or owner:getObjType() ~= xi.objType.PC or not mob:isAlive() or mob:getLocalVar('SQUAD_IDLE') == 1 then
         return
     end
 
-    local mateId = mob:getLocalVar('SQUAD_ID')
-    local stock = meds.stock(owner, mateId)
+    -- (behaviour library) a bot's own bag, else the squad's stock for the mate
+    local mateId = members.idOf(mob)
+    local carried = members.carried(mob)
+    local stock = carried or meds.stock(owner, mateId)
     if next(stock) == nil then
         return
     end
@@ -270,6 +291,16 @@ function meds.tick(mob)
 
     local itemId, statusName = meds.choose(owner, mob, stock, firstSeen, now)
     local info = itemId and meds.items[itemId]
+    if info ~= nil and carried ~= nil then
+        -- a bot uses it as a player does: the item's own script, and one is gone from its bag
+        if members.useCarried(mob, itemId) then
+            mob:setLocalVar('SQUAD_MEDS_SEEN_' .. statusName, 0)
+            meds.tellUsed(owner, mob, info, carried[itemId] - 1)
+        end
+
+        return
+    end
+
     local obj = info and itemScript(info.script)
     if obj == nil then
         return
@@ -298,17 +329,7 @@ function meds.tick(mob)
         owner:setCharVar(name, left)
     end
     mob:setLocalVar('SQUAD_MEDS_SEEN_' .. statusName, 0)
-
-    local text
-    if left == 0 then
-        text = string.format('*uses %s* That was my last %s!', info.name, info.name)
-    elseif left == 1 then
-        text = string.format('*uses %s* Only one %s left.', info.name, info.name)
-    else
-        text = string.format('*uses %s* (%d left)', info.name, left)
-    end
-
-    owner:printToPlayer(text, 4, mob:getPacketName())
+    meds.tellUsed(owner, mob, info, left)
 end
 
 -- !squad meds: what every mate carries

@@ -721,6 +721,23 @@ do
           'squad.lua: a pet command of a rule is not held by the squad\'s own waits')
 end
 
+-- (2026-12-09, behaviour library) you with !gambits on: Use item, Blood Pact and pet command rules are left out for you (the
+-- squad's code would call a free avatar or pet, a bot's item use refuses a player); a mate or a bot keeps them
+do
+    local me = { job = 15, level = 50, subJob = 0, subLevel = 0, me = true }
+    local bot = { job = 15, level = 50, subJob = 0, subLevel = 0 }
+    for _, action in ipairs({ { 'item', 'ECHO_DROPS' }, { 'pact', 'CLAW' }, { 'pet', 'CALL' } }) do
+        local rule = { target = 'SELF', conds = {}, action = action }
+        check(R.unusableReason(rule, me) ~= nil, string.format('me: a %s rule is left out for you', action[1]))
+        local why = R.unusableReason(rule, bot)
+        check(why == nil or not why:find('not for you', 1, true), string.format('a bot or mate: a %s rule is not left out as "not for you"', action[1]))
+    end
+
+    check(R.unusableReason({ target = 'SELF', conds = {}, action = { 'spell', 'CURE' } }, me) == nil or
+        not R.unusableReason({ target = 'SELF', conds = {}, action = { 'spell', 'CURE' } }, me):find('not for you', 1, true),
+        'me: a spell rule is still yours')
+end
+
 if REPORT then
     local f = assert(io.open(REPORT, 'wb'))
     f:write(table.concat(report, '\n'))
