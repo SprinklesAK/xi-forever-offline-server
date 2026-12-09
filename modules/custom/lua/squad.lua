@@ -10704,8 +10704,8 @@ end)
 -- primary target): squad_summoner.lua starts the recast only now, so a pact that never went costs neither MP nor time
 m:addOverride('xi.job_utils.summoner.onUseBloodPact', function(target, pet, petskill, summoner, action)
     local result = super(target, pet, petskill, summoner, action)
-    -- TODO(member layer): a bot Summoner's pact recast (squad_summoner on a character adapter, phase 3)
-    if summoner ~= nil and summoner:getObjType() == xi.objType.TRUST and summoner:getLocalVar('SQUAD_ID') > 0
+    -- (2026-12-09, behaviour library) a squad mate, or a bot of your party the engine runs (squad_summoner.lua runs for it)
+    if summoner ~= nil and require('modules/custom/lua/squad_members').isSquadMember(summoner)
         and target ~= nil and action ~= nil and target:getID() == action:getPrimaryTargetID()
         and xi.squad.summoner and type(xi.squad.summoner.onPactDone) == 'function' then
         pcall(xi.squad.summoner.onPactDone, summoner, petskill:getID())

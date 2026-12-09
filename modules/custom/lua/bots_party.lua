@@ -1509,12 +1509,11 @@ end
 
 -- one decision for a bot in a party (with you or with other bots); mob = the monster being fought (or nil).
 -- Returns true when it did something.
--- (2026-12-06, parity audit: food, medicines, juices) what a squad mate does by itself, from the bot's own bags
--- (bots_consumables.lua knows what each item is): in a fight, eat when it has no food on and use a medicine it carries for a
--- status that medicine cures (squad_meds.lua); in a fight or out of it, drink a juice when its MP runs low and no Refresh is
--- on (squad_juice.lua). Every UPKEEP_EVERY seconds, one item at a time (an item use takes a moment: GAMBIT_ITEM_AT, as the
--- Use item rules).
+-- (2026-12-06, parity audit: food) what a squad mate does by itself, from the bot's own bags (bots_consumables.lua knows
+-- what each item is): in a fight, eat when it has no food on. Every UPKEEP_EVERY seconds, one item at a time (an item use
+-- takes a moment: GAMBIT_ITEM_AT, as the Use item rules).
 -- (2026-12-08, items like mates) HP potions and ethers only through a "Use item" rule, as for a mate: no automatic use.
+-- (2026-12-09, behaviour library) medicines and juices: the squad mates' own ticks (P.memberTick)
 P.UPKEEP_EVERY = 4
 local function carried(bot, want)
     local ok, items = pcall(function()
@@ -1571,23 +1570,70 @@ local function useCarried(bot, best)
     return used
 end
 
--- a juice: MP below the mate's mark (squad_juice.lua MP_BELOW), no Refresh on, not resting (an item use would stand it up);
--- the one with the most MP it carries. True when it drank. Also asked by bots.lua before the bot sits down to rest, as a mate
--- drinks when its MP runs low.
+-- a juice when its MP is low, as a squad mate drinks one (squad_juice.lua juice.tick: the same mark and choice, from its own
+-- bag); not while it rests (an item use would stand it up). True when it drank. Also asked by bots.lua before the bot sits
+-- down to rest.
 function P.juice(bot, st)
-    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
-    local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
-        bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
-        os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') >= 5 and
-        carriedKind(bot, 'juice', function(have)
-            local info = juice.items[have]
-            return info and info.power * info.duration or nil
-        end)
+    if st.resting then
+        return false
+    end
 
-    return drink and useCarried(bot, drink) or false
+    local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
+    return okJ and type(juice) == 'table' and juice.tick(bot) == true
 end
 
-function P.upkeep(bot, st, leader)
+-- (2026-12-09, behaviour library) what a squad mate does on its own ticks (squad.lua's TICK and COMBAT_TICK listeners), for a
+-- bot the engine runs, with the mates' own code: a Summoner's avatar and Blood Pacts (squad_summoner.lua: the avatar of its
+-- Summoner settings, borrowed avatars back home, release between pulls and before it rests), medicines (squad_meds.lua) and
+-- juices (squad_juice.lua). Every think, in a fight or out of it, also while it rests.
+function P.memberTick(bot, st)
+    if not bot:getGambitsEnabled() or not bot:isAlive() then
+        return
+    end
+
+    local resting = st.resting or (xi.animation ~= nil and bot:getAnimation() == xi.animation.HEALING)
+    if bot:getMainJob() == xi.job.SMN then
+        local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
+        local members = require('modules/custom/lua/squad_members')
+        local master = members.ownerOf(bot)
+        if okS and type(S) == 'table' and master ~= nil then
+            local has = S.avatarHas(bot, master)
+            -- (with no avatar chosen for it: one for its level, as a squad Summoner's own pick)
+            local okD, petsData = pcall(require, 'modules/custom/lua/pets_data')
+            local defaultPick = function(mob)
+                return okD and type(petsData) == 'table' and petsData.avatarFor(mob:getMainLvl(), has) or nil
+            end
+
+            if bot:isEngaged() then
+                S.combatTick(bot, master, bot:getTarget(), GetSystemTime(), has, defaultPick)
+            else
+                S.idleTick(bot, master, GetSystemTime(), has, defaultPick)
+            end
+        end
+    end
+
+    local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
+    if okM and type(meds) == 'table' then
+        meds.tick(bot)
+    end
+
+    if not resting then
+        P.juice(bot, st)
+    end
+end
+
+-- a Summoner bot means to use a Blood Pact it can pay for now (squad_summoner.lua S.pactPending): it does not sit down to
+-- rest yet, as a squad mate does not (it would release the avatar it just called and give the pact up)
+function P.pactPending(bot)
+    if bot:getMainJob() ~= xi.job.SMN or not bot:getGambitsEnabled() then
+        return false
+    end
+
+    local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    return okS and type(S) == 'table' and S.pactPending(bot) == true
+end
+
+function P.upkeep(bot, st)
     if
         now() < (st.upkeepAt or 0) or not bot:isAlive() or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 5
     then
@@ -1595,46 +1641,13 @@ function P.upkeep(bot, st, leader)
     end
 
     st.upkeepAt = now() + P.UPKEEP_EVERY
-
-    if P.juice(bot, st) then
-        return
-    end
-
     if not bot:isEngaged() then
         return
     end
 
-    local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
-    local okM, meds = pcall(require, 'modules/custom/lua/squad_meds')
-    consume = okC and type(consume) == 'table' and consume or {}
-    local medsMod = okM and type(meds) == 'table' and meds or nil
-    meds = medsMod and medsMod.items or {}
-
-    -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it. As a squad mate
-    -- (squad_meds.lua): with a healer near who can cure it, it waits GRACE_SECS first; Doom never waits.
-    st.medSince = st.medSince or {}
-    for id, med in pairs(meds) do
-        for _, name in ipairs(med.cures or {}) do
-            local effect = xi.effect[name]
-            if effect and bot:hasStatusEffect(effect) then
-                st.medSince[name] = st.medSince[name] or os.time()
-                local wait = medsMod and name ~= 'DOOM' and os.time() - st.medSince[name] < medsMod.GRACE_SECS and
-                    medsMod.healerNear(leader or bot, bot, name)
-                local med = not wait and carried(bot, function(have)
-                    return have == id and 1 or nil
-                end)
-
-                if med and useCarried(bot, med) then
-                    st.medSince[name] = nil
-                    return
-                end
-            elseif effect then
-                st.medSince[name] = nil
-            end
-        end
-    end
-
     -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
+    local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
+    consume = okC and type(consume) == 'table' and consume or {}
     local meal = not bot:hasStatusEffect(xi.effect.FOOD) and carriedKind(bot, 'food', function(have)
         local e = consume[have]
         return e and e[1] == 'food' and e[3] or nil
@@ -1705,7 +1718,7 @@ function P.act(bot, st, leader, mob)
             P.learn(bot)
         end
 
-        pcall(P.upkeep, bot, st, leader)
+        pcall(P.upkeep, bot, st)
         return true
     end
 

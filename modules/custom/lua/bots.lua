@@ -1556,6 +1556,12 @@ think = function(bot, token)
         -- pace: bots.cpp moves it by its own speed), as squad mates do; off when you get off or it fights (checked first:
         -- a mounted character cannot act)
         xi.bots.rideAlong(bot, leader)
+        -- (2026-12-09, behaviour library) what a squad mate does on its own ticks, with the mates' code: a Summoner's avatar
+        -- and pacts (released when it sits down), medicines, juices (bots_party.lua P.memberTick)
+        if partyPlay then
+            pcall(partyPlay.memberTick, bot, st)
+        end
+
         local target
         if camp then
             target = campTarget(leader, camp, st)
@@ -1697,8 +1703,11 @@ think = function(bot, token)
             -- (2026-12-07 request matrix) not while it works on a party chat request: each cast took MP, it sat down for it,
             -- and the next cast of the request was refused while it stood up again
             local onRequest = (st.requestUntil or 0) > os.time()
-            local wantRest = not camp and not onRequest and (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
-                and bot:checkDistance(leader) < 10
+            -- (2026-12-09, behaviour library) a Summoner does not sit down with a Blood Pact on its way, as a squad mate
+            local pactPending = partyPlay ~= nil and partyPlay.pactPending(bot)
+            local wantRest = not camp and not onRequest and not pactPending and
+                (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S)) and
+                bot:checkDistance(leader) < 10
             -- (2026-12-08, items like mates) a juice first when its MP is low, as a mate drinks one; it sits once the drink is down
             if
                 wantRest and
@@ -1745,7 +1754,8 @@ think = function(bot, token)
                         restOn and
                         (leaderRests or (low and not full)) and
                         not st.resting and
-                        (st.requestUntil or 0) <= os.time()
+                        (st.requestUntil or 0) <= os.time() and
+                        not pactPending
                     then
                         st.resting = true
                         BotStop(id)

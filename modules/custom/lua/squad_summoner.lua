@@ -35,8 +35,15 @@
 -- S.MANUAL_SECONDS (rules that need another avatar wait, Auto does not switch); "release" keeps the avatar away for
 -- S.RELEASE_SECONDS; "auto" goes back to Auto with a hold, so the order is not undone at once.
 -- Several SMN mates: a Ward buff is reserved on you (the group) by the one mate on its way to it.
+--
+-- (2026-12-09, behaviour library) the same code runs for a Summoner bot of your party (bots_party.lua ticks it, the engine's
+-- Blood Pact rules reach it through its rule build's listener). The member's facts come from squad_members.lua: its settings
+-- id (a bot's character id), whose settings it plays by (a bot's party leader), and whether it is a character: a bot calls
+-- its avatars with its own MP, has the pacts it won itself, and uses a Blood Pact as a player does (the real job ability).
 -----------------------------------
 local S = {}
+
+local memberLayer = require('modules/custom/lua/squad_members')
 
 S.AVATARS = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR' }
 S.KEEP    = 9 -- SQUAD_AVATAR value: keep the current avatar
@@ -627,6 +634,26 @@ local function log(mob, text)
     print(string.format('[smn] %s (MP %d/%d): %s', mob:getPacketName(), mob:getMP(), mob:getMaxMP(), text))
 end
 
+-- the avatars this member has a pact with: has(name), or nil for every avatar its level allows (spells from scrolls off). A
+-- squad mate has the ones you won (the squad shares them: xi.squad.avatarHas); a bot the ones it won itself (bots_pets.lua
+-- Pets.avatarFights), under the bots' own switch
+function S.avatarHas(mob, master)
+    if not memberLayer.isCharacter(mob) then
+        local okH, has = pcall(function() return xi.squad.avatarHas(master) end)
+        return okH and has or nil
+    end
+
+    local scrolls = xi.bots ~= nil and type(xi.bots.scrollsOn) == 'function' and xi.bots.scrollsOn()
+    if not scrolls or not (xi.magic and type(xi.magic.spell) == 'table') then
+        return nil
+    end
+
+    return function(name)
+        local sid = xi.magic.spell[name]
+        return sid ~= nil and mob:hasSpell(sid)
+    end
+end
+
 local function sharedTimer()
     return xi.settings and xi.settings.map and xi.settings.map.BLOOD_PACT_SHARED_TIMER == true
 end
@@ -848,7 +875,15 @@ local function dispatch(mob, pet, name, aim, now, key)
 
     st0.waitNote = nil
     local okA, action = pcall(function() return pet:getCurrentAction() end)
-    pet:usePetAbility(id, aim)
+    if memberLayer.isCharacter(mob) then
+        -- (behaviour library) a character uses the Blood Pact as a player does: the real job ability (its recast and reach);
+        -- refused now (the recast, out of reach): tried again on a later tick
+        if type(BotAbility) ~= 'function' or BotAbility(mob:getID(), id, aim) ~= true then
+            return false, 'refused'
+        end
+    else
+        pet:usePetAbility(id, aim)
+    end
     local st = stateOf(mob)
     st.sent = { id = id, name = name, kind = entry[2], at = now, key = key, action = okA and action or '?' }
     if entry[2] ~= 'astral' then
@@ -890,7 +925,7 @@ function S.onPactDone(summoner, petskillId, now)
     local st = S.state[summoner:getID()]
     if st then
         if st.sent and st.sent.id == petskillId then
-            S.unreserve(summoner:getMaster(), st.sent.key, summoner:getLocalVar('SQUAD_ID'))
+            S.unreserve(memberLayer.ownerOf(summoner), st.sent.key, memberLayer.idOf(summoner))
             st.sent = nil
         end
 
@@ -922,12 +957,12 @@ local function checkSent(mob, now, master)
         end
     end
 
-    S.unreserve(master, st.sent.key, mob:getLocalVar('SQUAD_ID'))
+    S.unreserve(master, st.sent.key, memberLayer.idOf(mob))
     log(mob, string.format('%s did not go off; again in %d s', pretty(st.sent.name), wait))
     st.sent = nil
     if st.attempts >= 3 then
         if st.intent then
-            S.unreserve(master, st.intent.key, mob:getLocalVar('SQUAD_ID'))
+            S.unreserve(master, st.intent.key, memberLayer.idOf(mob))
         end
 
         st.intent = nil
@@ -938,7 +973,7 @@ end
 local function cancelIntent(mob, master, why)
     local st = stateOf(mob)
     if st.intent then
-        S.unreserve(master, st.intent.key, mob:getLocalVar('SQUAD_ID'))
+        S.unreserve(master, st.intent.key, memberLayer.idOf(mob))
         log(mob, 'gave up ' .. pretty(st.intent.name) .. (why and (': ' .. why) or ''))
         st.intent = nil
     end
@@ -963,7 +998,7 @@ function S.chooseWard(mob, pet, master, target, level, name, now, idle)
     end
 
     local fighting = target ~= nil and target:isAlive()
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = memberLayer.idOf(mob)
     for _, kind in ipairs({ 'healall', 'heal1', 'debuff', 'buff', 'timed' }) do
         for _, w in ipairs(list) do
             local pact = S.PACTS[w[1]]
@@ -1050,7 +1085,7 @@ function S.pickId(mob, master, level, has)
         return nil
     end
 
-    local name = S.AVATARS[master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))]
+    local name = S.AVATARS[master:getCharVar(S.choiceVar(memberLayer.idOf(mob)))]
     if name and S.allowed(name, level, has) then
         return petIdOf(name)
     end
@@ -1079,7 +1114,7 @@ function S.noteChoice(mob, master, name, why)
 end
 
 local function wantedAvatar(mob, master, level, has, defaultPick)
-    local choice = master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
+    local choice = master:getCharVar(S.choiceVar(memberLayer.idOf(mob)))
     local name = S.AVATARS[choice]
     if name then
         -- (B8) a fixed choice is used, or nothing: before, an avatar it could not call fell through to the random default
@@ -1097,7 +1132,7 @@ local function wantedAvatar(mob, master, level, has, defaultPick)
 
         -- nothing out yet: the avatar of the first enabled pact rule the mate can use now (its level, the pact's level,
         -- and the avatar's own level and pact: S.allowed), so "Keep current" starts with the rules' avatar
-        local mateId = mob:getLocalVar('SQUAD_ID')
+        local mateId = memberLayer.idOf(mob)
         for _, r in ipairs(S.getRules(master, mateId)) do
             local e = S.PACTS[r.pact]
             if r.on and e and level >= e[3] and abilityId(r.pact) and S.allowed(e[1], level, has) then
@@ -1112,7 +1147,7 @@ end
 
 -- an intent from the rules (in order), or nil
 local function chooseRule(mob, master, target, rules, settings, level, has, now, fighting)
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = memberLayer.idOf(mob)
     local current = currentAvatar(mob)
     -- (2026-11-28, Discord "Summoner Gambits", Ruri: Garuda came first and stayed although Shiva was chosen; the owner) with a fixed choice only a buff (a ward) may use another avatar: at the start of a fight a
     -- missing buff calls that avatar first, and the fixed one comes as soon as the buff is done (no extra Shiva summon in
@@ -1171,8 +1206,7 @@ function S.burstPact(mob, master, aim)
     end
 
     local level = mob:getMainLvl()
-    local okH, has = pcall(function() return xi.squad.avatarHas(master) end)
-    has = okH and has or nil
+    local has = S.avatarHas(mob, master)
     local current = currentAvatar(mob)
     local best, bestScore = nil, -1
     for i, element in ipairs(S.BURST_ORDER) do
@@ -1195,7 +1229,7 @@ function S.burstPact(mob, master, aim)
 end
 
 function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
-    local master = mob:getMaster()
+    local master = memberLayer.ownerOf(mob)
     if master == nil or aim == nil or not aim:isAlive() or resting(mob) then
         return false
     end
@@ -1239,8 +1273,7 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
 
     local level = mob:getMainLvl()
     local fighting = mob:isEngaged() or master:isEngaged()
-    local okH, has = pcall(function() return xi.squad.avatarHas(master) end) -- (the avatars you have a pact with, as petTick)
-    has = okH and has or nil
+    local has = S.avatarHas(mob, master) -- (the avatars it has a pact with, as petTick)
     if level < entry[3] or not S.allowed(entry[1], level, has) or mob:getLocalVar('SMN_RELEASED_UNTIL') > now
         or (entry[2] == 'rage' and not fighting)
         or (entry[2] == 'astral' and not (xi.effect and mob:hasStatusEffect(xi.effect.ASTRAL_FLOW))) then
@@ -1256,7 +1289,7 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)
     -- are for its own rules only. The chosen avatar is the default: the mate goes back to it after a borrowed pact
     -- (restoreChoice). The brakes stay: no switch within the switch hold (after an earlier switch), none while your own order
     -- ("Lina Garuda", "release") holds, none where pets are not allowed.
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = memberLayer.idOf(mob)
     local currentPet = currentAvatar(mob)
     if currentPet ~= entry[1] and (manualHold(mob, now) or now < mob:getLocalVar('SMN_SWAP_NEXT') or not petsAllowed(mob)) then
         return false
@@ -1321,7 +1354,7 @@ local function progressIntent(mob, master, target, rules, has, now)
         end
 
         -- (2026-11-28) borrowed from a fixed choice for this buff: it goes back as soon as the buff is done (restoreChoice)
-        local fixedNow = S.AVATARS[master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))]
+        local fixedNow = S.AVATARS[master:getCharVar(S.choiceVar(memberLayer.idOf(mob)))]
         mob:setLocalVar('SMN_BORROWED', (fixedNow ~= nil and fixedNow ~= intent.avatar) and 1 or 0)
 
         current, pet = currentAvatar(mob)
@@ -1340,7 +1373,7 @@ end
 -- and no enabled rule for the avatar that is out able to act now (so a Claw rule that still fits keeps Garuda instead
 -- of switching back and forth). true when it switched.
 function S.restoreChoice(mob, master, rules, settings, level, has, now, fighting, target)
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = memberLayer.idOf(mob)
     local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
     local current = currentAvatar(mob)
     -- (2026-11-28) borrowed for a buff (SMN_BORROWED): back as soon as that is done, without the switch hold
@@ -1397,7 +1430,7 @@ function S.ruleCall(mob, master, target, now, has, which)
         return false
     end
 
-    local level, mateId = mob:getMainLvl(), mob:getLocalVar('SQUAD_ID')
+    local level, mateId = mob:getMainLvl(), memberLayer.idOf(mob)
     if which ~= nil then
         if not S.allowed(which, level, has) then
             return false
@@ -1423,7 +1456,7 @@ end
 local function plan(mob, master, target, now, has, defaultPick, fighting)
     local st = stateOf(mob)
     local level = mob:getMainLvl()
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    local mateId = memberLayer.idOf(mob)
     local settings = S.getSettings(master, mateId)
     local rules = S.getRules(master, mateId)
     -- (2026-11-30, the owner) the mate's live Rule Set has Blood Pact rules (squad.lua counts them in SQUAD_PACT_RULES): they
@@ -1614,7 +1647,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
         return
     end
 
-    local settings = S.getSettings(master, mob:getLocalVar('SQUAD_ID'))
+    local settings = S.getSettings(master, memberLayer.idOf(mob))
     local st = stateOf(mob)
     -- (r2, DEV 2026-11-26: "after a fight no release, it says Claw is on its way") the fight is over: a pact of the fight
     -- that is still pending, and an intent for a fight-only rule, end here (they were kept alive only by combat ticks),
@@ -1627,7 +1660,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
             cancelIntent(mob, master, 'the fight is over')
         end
     elseif st.intent then
-        local r = S.getRules(master, mob:getLocalVar('SQUAD_ID'))[st.intent.rule]
+        local r = S.getRules(master, memberLayer.idOf(mob))[st.intent.rule]
         if r == nil or r.when == 'COMBAT' or st.intent.kind == 'rage' or not settings.idle then
             cancelIntent(mob, master, 'the fight is over')
         end
@@ -1636,7 +1669,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
     -- (2026-11-30) default avatar None: an avatar called for a pact between fights leaves when the pact is done
     -- (pets wholly in Gambits) with pet commands in its set, only a Release command sends the avatar away between fights
     local byRules = petByRules(mob)
-    if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID'))) == S.NONE
+    if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(memberLayer.idOf(mob))) == S.NONE
         and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
         S.release(mob, 'pact done')
         return
@@ -1650,7 +1683,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
         end
 
         -- (B8) between fights, a fixed choice comes back after a rule switched away from it
-        local okL, rules = pcall(S.getRules, master, mob:getLocalVar('SQUAD_ID'))
+        local okL, rules = pcall(S.getRules, master, memberLayer.idOf(mob))
         if okL and S.restoreChoice(mob, master, rules, settings, mob:getMainLvl(), has, now, false, nil) then
             return
         end
@@ -1665,7 +1698,7 @@ end
 
 -- the mate sits down to rest: a player releases the avatar first; so does the mate (and calls none while it rests)
 function S.onRest(mob)
-    cancelIntent(mob, mob:getMaster(), 'resting')
+    cancelIntent(mob, memberLayer.ownerOf(mob), 'resting')
     if currentAvatar(mob) then
         S.release(mob, 'resting')
     end

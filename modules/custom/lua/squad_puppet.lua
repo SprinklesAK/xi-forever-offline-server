@@ -45,6 +45,10 @@ local m = Module:new('squad_puppet')
 
 local PU = {}
 
+-- (2026-12-09, behaviour library) a bot of your party runs the pet command steps below too (squad_pet_rule.lua): its
+-- automaton is its own (bots_pets.lua builds a bot's frame, head and attachments), its maneuvers are real job abilities
+local members = require('modules/custom/lua/squad_members')
+
 PU.RESUMMON      = 60   -- seconds between tries to call the automaton
 PU.FALLEN_WAIT   = 60   -- after it falls
 PU.REPAIR_SECS   = 90
@@ -698,7 +702,7 @@ end
 -- ---------------------------------------------------------------- who is who
 local function isSquadMate(entity)
     local ok, yes = pcall(function()
-        return entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') > 0
+        return entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') > 0 -- (mates only) a mate has no Animator slot
     end)
     return ok and yes
 end
@@ -726,7 +730,7 @@ end
 function PU.trustOf(player, mateId)
     local ok, found = pcall(function()
         for _, member in pairs(player:getPartyWithTrusts() or {}) do
-            if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then
+            if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then -- (mates only) the squad's automaton setup
                 return member
             end
         end
@@ -738,7 +742,7 @@ end
 
 -- the setup of a mate who is out (her squad row is read when the kept setup is too old)
 function PU.recordOut(player, trust)
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) the squad's automaton setup
     local kept = PU.keptRecord(player, mateId)
     if kept ~= nil then
         return kept
@@ -924,7 +928,7 @@ end
 -- (owner, 2026-12-07) element: the maneuver a rule names (1-8); it is used instead of the next missing one of the setup
 local function keepManeuvers(player, trust, rec, element)
     if (#rec.maneuvers == 0 and element == nil) or not free(trust) or trust:hasStatusEffect(xi.effect.OVERLOAD) or
-        not jaOn(player, trust:getLocalVar('SQUAD_ID'))
+        not jaOn(player, members.idOf(trust))
     then
         return false
     end
@@ -946,8 +950,31 @@ local function keepManeuvers(player, trust, rec, element)
     end
 
     trust:setLocalVar('SQUAD_PUP_MAN_NEXT', now + PU.MANEUVER_SECS)
+    if members.isCharacter(trust) then
+        -- (behaviour library) a character uses the real job ability, as a player does (its Animator, its recast)
+        return type(BotAbility) == 'function' and BotAbility(trust:getID(), maneuverAbility(e), trust) == true
+    end
+
     pcall(function() trust:useJobAbility(maneuverAbility(e), trust) end)
     return true
+end
+
+-- (behaviour library) a character's setup for the steps below: its automaton is its own (bots_pets.lua builds a bot's frame,
+-- head and attachments), so only the maneuvers come from here: those of the first preset made for its frame (!squad puppet
+-- sets up the squad's automatons only)
+function PU.characterSetup(entity)
+    local okF, frameId = pcall(function()
+        return entity:getAutomatonFrame()
+    end)
+
+    local frame = frameName(okF and frameId or 0)
+    for _, name in ipairs(PU.PRESET_ORDER) do
+        if PU.PRESETS[name].frame == frame then
+            return { maneuvers = presetWanted(name).maneuvers }
+        end
+    end
+
+    return { maneuvers = presetWanted('harlequin').maneuvers }
 end
 
 -- a line in party chat, as if the mate said it; at most one of a kind every five minutes per mate
@@ -1042,7 +1069,7 @@ function PU.tick(player, trust)
     -- The setup in force is no longer what this automaton was built from (saved in the launcher, a new Role, an
     -- attachment the squad was given, level 10 reached): it is called again, after the fight when she is fighting.
     local rec = PU.recordOut(player, trust)
-    local builtKey = player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')
+    local builtKey = player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID') -- (mates only) the squad's own automaton loop
     if PU.kept.built[builtKey] == nil then
         PU.kept.built[builtKey] = rec.built -- (out before this file knew it: taken as it is)
     elseif PU.kept.built[builtKey] ~= rec.built and trust:getLocalVar('SQUAD_PUP_REDO') == 0 and not PU.apply(trust) then
@@ -1075,8 +1102,18 @@ end
 -- Call: the automaton of her setup (frame, head, attachments), not in a cutscene or while you ride, and after one fell
 -- only once PU.FALLEN_WAIT / PU.RESUMMON have passed.
 -- (owner, 2026-12-07) byRule: a "Call" rule asked - its own wait says how soon a fallen automaton comes back
+-- (behaviour library) a character calls its own automaton (the frame it has set; bots_pets.lua readies a bot's build first,
+-- xi.bots.automatonReady); !squad puppet on / off is about the squad's automatons and does not stop it
+PU.CHARACTER_PET_ID = 69 -- PETID_HARLEQUINFRAME: the map server spawns the frame the character has set
 function PU.ruleCall(player, trust, byRule)
-    if player == nil or trust == nil or trust:getMainJob() ~= PU.JOB or not engineReady() or not PU.rules(player).on or hasPet(trust) then
+    local character = members.isCharacter(trust)
+    if
+        player == nil or
+        trust == nil or
+        trust:getMainJob() ~= PU.JOB or
+        (not character and (not engineReady() or not PU.rules(player).on)) or
+        hasPet(trust)
+    then
         return false
     end
 
@@ -1086,11 +1123,27 @@ function PU.ruleCall(player, trust, byRule)
     end
 
     trust:setLocalVar('SQUAD_PUP_NEXT', now + PU.RESUMMON)
+    if character then
+        local ready = xi.bots ~= nil and xi.bots.automatonReady or nil
+        if type(ready) == 'function' and not ready(trust) then
+            return false
+        end
+
+        local okC, spawnedC = pcall(SquadSpawnPet, trust, PU.CHARACTER_PET_ID)
+        if not okC or not spawnedC then
+            return false
+        end
+
+        trust:setLocalVar('SQUAD_PUP_HAD', 1)
+        line(player, trust, 'A', 'Activate! Come on out, partner.')
+        return true
+    end
+
     local rec = PU.recordOut(player, trust)
     local petId = 69 + (PU.FRAMES[rec.frame].id - 32) -- PETID_HARLEQUINFRAME.. (the map server asks the hook)
     local ok, spawned = pcall(SquadSpawnPet, trust, petId)
     if ok and spawned then
-        PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built
+        PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built -- (mates only) the squad's automaton build
         trust:setLocalVar('SQUAD_PUP_HAD', 1)
         trust:setLocalVar('SQUAD_PUP_REDO', 0)
         line(player, trust, 'A', 'Activate! Come on out, partner.')
@@ -1129,7 +1182,8 @@ function PU.ruleManeuver(player, trust, element)
         return false
     end
 
-    return keepManeuvers(player, trust, PU.recordOut(player, trust), element) == true
+    local rec = members.isCharacter(trust) and PU.characterSetup(trust) or PU.recordOut(player, trust)
+    return keepManeuvers(player, trust, rec, element) == true
 end
 
 -- ---------------------------------------------------------------- changes (the chat command and the menu)
@@ -1388,7 +1442,7 @@ function PU.uiLines(player, mate, trust, withParts, okNote, noteText)
     return out
 end
 
-local function findMate(squad, word)
+local function findMate(squad, word) -- (mates only) !squad puppet sets up the squad's automatons
     if word == nil or word == '' then
         return nil
     end
@@ -1419,7 +1473,7 @@ local function findMate(squad, word)
 end
 
 local function uiCommand(player, squad, slotArg, verb, words)
-    local mate = findMate(squad, tostring(tonumber(slotArg) or ''))
+    local mate = findMate(squad, tostring(tonumber(slotArg) or '')) -- (mates only) the squad's automatons
     if not isPup(mate) then
         note(player, string.format('squadpup:slot|%d', tonumber(slotArg) or 0))
         note(player, 'squadpup:note|bad|That squad mate is not a Puppetmaster.')
@@ -1572,7 +1626,7 @@ function PU.command(player, squad, arg1, arg2, arg3, arg4, arg5, arg6)
         return
     end
 
-    local mate = findMate(squad, arg1)
+    local mate = findMate(squad, arg1) -- (mates only) the squad's automatons
     if mate == nil then
         note(player, string.format('No squad mate "%s". Use the slot number or the name.', tostring(arg1)))
         return

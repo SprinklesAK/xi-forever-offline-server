@@ -1,8 +1,11 @@
 -- (Gambits-only plan, unified gambits) a bot's pet by its Rule Set, as a squad mate's: the engine's pet commands (Call,
--- Fight, Heel, Reward, Repair, Release, Maneuver) reach a bot through gambits_member.lua SQUAD_PET_REQUEST and bots_pets.lua
--- Pets.command; bots_pets.lua's own pet loop stands down while the rules decide (Pets.byRules); a Summoner bot calls the
--- avatar the squad Summoner would (squad_summoner.lua S.allowed / S.bestFor) and pays its MP. The real bots_pets.lua,
--- squad_pet_rule.lua, pets_data.lua and gambits_member.lua are loaded with stand-ins for the engine.
+-- Fight, Heel, Reward, Repair, Release, Maneuver) reach a bot through the listener its rule build registers.
+-- (2026-12-09, behaviour library) that listener is the squad mates' own (squad_pet_rule.lua P.onRequest), run on the bot
+-- itself: the squad's Summoner (squad_summoner.lua) calls its avatar with the bot's own MP and pacts, the squad's Puppetmaster
+-- steps (squad_puppet.lua) call the bot's own automaton and use real maneuvers. bots_pets.lua's own pet loop stands down while
+-- the rules decide (Pets.byRules), and for every Summoner the engine runs. The real bots_pets.lua, squad_pet_rule.lua,
+-- squad_summoner.lua, squad_puppet.lua, squad_members.lua, pets_data.lua and gambits_member.lua are loaded with stand-ins for
+-- the engine; the Beastmaster and Dragoon call and Reward steps are squad.lua's (xi.squad.petRule), stood in here.
 --   luajit test_bots_pet_rules.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_bots_pet_rules.lua <server root>')
 package.path = SERVER .. '/?.lua;' .. package.path
@@ -71,51 +74,40 @@ BotIsBot = function(id)
     return id >= 1000
 end
 
--- the squad Summoner's choice (its pure functions; the real file needs the whole squad)
-local bestCalls = {}
-local bestAvatar = nil
-package.loaded['modules/custom/lua/squad_summoner'] = {
-    LEVEL = { CARBUNCLE = 1, IFRIT = 10, GARUDA = 10 },
-    allowed = function(name, level, has)
-        local need = ({ CARBUNCLE = 1, IFRIT = 10, GARUDA = 10 })[name]
-        if need == nil or level < need then
-            return false
-        end
-
-        return has == nil or name == 'CARBUNCLE' or has(name)
-    end,
-
-    bestFor = function(target, level, has)
-        bestCalls[#bestCalls + 1] = { target = target, level = level, has = has }
-        return bestAvatar
-    end,
-}
-
--- squad_puppet.lua's shared pieces a bot reads (SQUAD_PUPPET)
-SQUAD_PUPPET = {
-    REPAIR_LEVEL = 15,
-    REPAIR_PART = 0.35,
-    OVERLOAD_CAP = 40,
-    ELEMENTS = { 'fire', 'ice', 'wind', 'earth', 'thunder', 'water', 'light', 'dark' },
-    PRESET_ORDER = { 'melee', 'harlequin' },
-    PRESETS = {
-        melee = { frame = 'valoredge', maneuvers = { 'fire', 'thunder', 'wind' } },
-        harlequin = { frame = 'harlequin', maneuvers = { 'fire', 'wind', 'light' } },
-    },
-    maneuverAbility = function(e)
-        return 140 + e
-    end,
-}
-function SQUAD_PUPPET.nextManeuver(wanted, have)
-    local need = {}
-    for _, e in ipairs(wanted) do
-        need[e] = (need[e] or 0) + 1
-        if (have[e] or 0) < need[e] then
-            return e
-        end
+-- the C++ pet helpers, for a squad mate or a character (squad.cpp toPetMember)
+SquadHasPet = function(member)
+    return member:getPet() ~= nil
+end
+SquadSpawnPet = function(member, petId)
+    member:spawnPet(petId)
+    return member:getPet() ~= nil
+end
+local petAttacks = {}
+SquadPetAttack = function(member, target)
+    petAttacks[#petAttacks + 1] = target
+    member:petAttack(target)
+end
+GetSystemTime = function()
+    return clock
+end
+GetPlayerByID = function()
+    return nil
+end
+xi.objType = { PC = 1, TRUST = 4 }
+xi.jobAbility = { FIRE_MANEUVER = 141, ICE_MANEUVER = 142, WIND_MANEUVER = 143, EARTH_MANEUVER = 144, THUNDER_MANEUVER = 145,
+    WATER_MANEUVER = 146, LIGHT_MANEUVER = 147, DARK_MANEUVER = 148 }
+xi.msg = { channel = { SYSTEM_3 = 29 } }
+xi.animation = { HEALING = 33 }
+xi.zoneMisc = { PET = 1 }
+xi.mod = {}
+package.preload['modules/module_utils'] = function()
+    Module = {}
+    function Module:new()
+        return { addOverride = function()
+        end }
     end
 
-    return nil
+    return true
 end
 
 local function pet(t)
@@ -138,6 +130,13 @@ local function pet(t)
     function p:getName()
         return 'Pet'
     end
+    function p:isAlive()
+        return self.hp > 0
+    end
+    function p:setMobAbilityEnabled()
+    end
+    function p:addListener()
+    end
 
     return p
 end
@@ -155,6 +154,8 @@ local function mob(id)
 end
 
 local function bot(t)
+    t.vars = t.vars or {}
+    t.vars.GAMBIT_LEADER = t.vars.GAMBIT_LEADER or (t.id or 1001) -- (its own leader: a bot hunting alone)
     local b = { id = t.id or 1001, job = t.job, lvl = t.lvl or 50, vars = t.vars or {}, engine = t.engine or false, mp = t.mp or 500,
         maxMp = t.maxMp or 500, pet = t.pet, target = t.target, effects = t.effects or {}, recasts = {}, spawned = {}, attacked = {},
         retreats = 0, despawns = 0, spells = t.spells or {}, overload = t.overload or 0, charVars = { ['[Bot]Puppet'] = t.puppet or 0 },
@@ -162,8 +163,39 @@ local function bot(t)
     function b:getID()
         return self.id
     end
+    function b:getObjType()
+        return xi.objType.PC
+    end
     function b:getName()
         return 'Bot'
+    end
+    function b:getPacketName()
+        return 'Bot'
+    end
+    function b:isAlive()
+        return true
+    end
+    function b:getAnimation()
+        return 0
+    end
+    function b:canUseMisc()
+        return true
+    end
+    function b:getCurrentAction()
+        return 0
+    end
+    function b:isInEvent()
+        return false
+    end
+    function b:printToPlayer(text, channel, name)
+        self.said = self.said or {}
+        self.said[#self.said + 1] = text
+    end
+    function b:getMod()
+        return 0
+    end
+    function b:isEngaged()
+        return self.target ~= nil
     end
     function b:getMainJob()
         return self.job
@@ -298,10 +330,32 @@ end
 
 local Pets = dofile(SERVER .. '/modules/custom/lua/bots_pets.lua')
 package.loaded['modules/custom/lua/bots_pets'] = Pets
+local members = dofile(SERVER .. '/modules/custom/lua/squad_members.lua')
+package.loaded['modules/custom/lua/squad_members'] = members
+local S = dofile(SERVER .. '/modules/custom/lua/squad_summoner.lua')
+package.loaded['modules/custom/lua/squad_summoner'] = S
+xi.squad.summoner = S
+dofile(SERVER .. '/modules/custom/lua/squad_puppet.lua')
+local PU = SQUAD_PUPPET
 local petRule = dofile(SERVER .. '/modules/custom/lua/squad_pet_rule.lua')
 package.loaded['modules/custom/lua/squad_pet_rule'] = petRule
 local C = petRule.COMMANDS
 local RULED = { SQUAD_HAS_SET = 1, SQUAD_PET_BYRULES = 1 }
+
+-- squad.lua's own Beastmaster / Dragoon steps (xi.squad.petRule: the jug of its level or the one named, the wyvern; Reward):
+-- recorded here, their own tests are squad.lua's
+local steps = {}
+xi.squad.petRule = {
+    call = function(mob, opts)
+        steps[#steps + 1] = { 'call', mob = mob, opts = opts }
+        mob:spawnPet(mob:getMainJob() == xi.job.DRG and xi.petId.WYVERN or xi.petId.HARE_FAMILIAR)
+        return true
+    end,
+    tend = function(mob, anyHp, byRule)
+        steps[#steps + 1] = { 'tend', mob = mob, anyHp = anyHp, byRule = byRule }
+        return true
+    end,
+}
 
 local function copy(t)
     local out = {}
@@ -312,16 +366,19 @@ local function copy(t)
     return out
 end
 
+local function run(b, command)
+    return petRule.run(b, command)
+end
+
 -- 1. who decides the pet
 check(not Pets.byRules(bot({ job = xi.job.BST, vars = copy(RULED) })), 'engine off: bots_pets.lua decides')
 check(Pets.byRules(bot({ job = xi.job.BST, engine = true, vars = copy(RULED) })), 'BST with a set on the engine: the rules decide')
 check(Pets.byRules(bot({ job = xi.job.PUP, engine = true, vars = copy(RULED) })), 'PUP with a set: the rules decide')
 check(not Pets.byRules(bot({ job = xi.job.BST, engine = true, vars = { SQUAD_PET_BYRULES = 1 } })), 'no set: bots_pets.lua decides')
-check(not Pets.byRules(bot({ job = xi.job.SMN, engine = true, vars = copy(RULED) })),
-    'SMN with a set but no pet command: its avatar is called as before (as squad_summoner.lua petByRules)')
-local smnRuled = copy(RULED)
-smnRuled.SQUAD_PET_RULES = 2
-check(Pets.byRules(bot({ job = xi.job.SMN, engine = true, vars = smnRuled })), 'SMN whose set holds pet commands: the rules decide')
+check(Pets.byRules(bot({ job = xi.job.SMN, engine = true, vars = copy(RULED) })),
+    'SMN on the engine: the squad\'s Summoner decides (squad_summoner.lua, also with no pet command)')
+check(Pets.byRules(bot({ job = xi.job.SMN, engine = true })), 'SMN on the engine with no set: the squad\'s Summoner too')
+check(not Pets.byRules(bot({ job = xi.job.SMN })), 'SMN off the engine: bots_pets.lua, as before')
 
 -- 2. the old loop stands down under the rules, and runs as before without them
 local enemy = mob(5001)
@@ -337,153 +394,176 @@ check(b.pet.hp > 300, 'not ruled: a hurt pet is tended as before')
 b = bot({ job = xi.job.BST, engine = true, vars = copy(RULED), lvl = 30, pet = pet({ hp = 300 }) })
 Pets.fight(b, {}, enemy)
 check(b.pet.hp == 300, 'ruled: no tending without a Reward rule')
+b = bot({ job = xi.job.SMN, engine = true, lvl = 30, target = enemy })
+Pets.fight(b, {}, enemy)
+check(#b.spawned == 0, 'a Summoner on the engine: bots_pets.lua calls no avatar of its own')
 
--- 3. Call
-b = bot({ job = xi.job.BST, lvl = 30, engine = true, vars = copy(RULED) })
-check(Pets.command(b, C.CALL) == true and b.spawned[1] ~= nil, 'BST Call: a jug pet for its level')
+-- 3. Call: the squad's steps, carried out on the bot
 local hare = 0
 for i, name in ipairs(petRule.JUGS) do
     if name == 'HARE_FAMILIAR' then
         hare = i
     end
 end
+steps = {}
+b = bot({ job = xi.job.BST, lvl = 30, engine = true, vars = copy(RULED) })
+check(run(b, C.CALL) == true and b.spawned[1] ~= nil, 'BST Call: a jug pet (squad.lua petRule.call)')
+check(steps[1].mob == b and steps[1].opts.byRule == true and steps[1].opts.jug == nil, 'BST Call: on the bot itself, by the rule')
+steps = {}
 b = bot({ job = xi.job.BST, lvl = 30 })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * hare) == true and b.spawned[1] == xi.petId.HARE_FAMILIAR, 'BST Call: the named jug pet')
-local sabo = 0
-for i, name in ipairs(petRule.JUGS) do
-    if name == 'AMIGO_SABOTENDER' then
-        sabo = i
-    end
-end
-b = bot({ job = xi.job.BST, lvl = 30 })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * sabo) == false and #b.spawned == 0,
-    'BST Call: a named jug pet above its level gives no pet (as a mate)')
+run(b, C.CALL + petRule.WHICH_STEP * hare)
+check(steps[1].opts.jug == 'HARE_FAMILIAR', 'BST Call: the named jug pet is passed on')
 b = bot({ job = xi.job.BST, lvl = 30, pet = pet({}) })
-check(Pets.command(b, C.CALL) == false and #b.spawned == 0, 'Call with a pet out: nothing')
+steps = {}
+check(run(b, C.CALL) == false and #steps == 0, 'Call with a pet out: nothing')
 b = bot({ job = xi.job.DRG, lvl = 30 })
-check(Pets.command(b, C.CALL) == true and b.spawned[1] == xi.petId.WYVERN, 'DRG Call: its wyvern')
+check(run(b, C.CALL) == true and b.spawned[1] == xi.petId.WYVERN, 'DRG Call: its wyvern')
 b = bot({ job = xi.job.PUP, lvl = 30 })
-check(Pets.command(b, C.CALL) == true and b.spawned[1] == xi.petId.AUTOMATON, 'PUP Call: its automaton')
+check(run(b, C.CALL) == true and b.spawned[1] == PU.CHARACTER_PET_ID, 'PUP Call: its own automaton (the frame it has set)')
+check(b:getLocalVar('SQUAD_PUP_HAD') == 1, 'PUP Call: noted as out, as for a mate')
+b = bot({ job = xi.job.PUP, lvl = 30 })
+b.vars.SQUAD_CS_HIDDEN = 1
+check(run(b, C.CALL) == false and #b.spawned == 0, 'PUP Call: not while hidden in a cutscene (the squad\'s calm test)')
 
 -- 3b. a Puppetmaster gets the job quest's Animator once and wears it (the game refuses maneuvers without one)
 b = bot({ job = xi.job.PUP, lvl = 30 })
-Pets.command(b, C.CALL)
+run(b, C.CALL)
 check(b.ranged == xi.item.ANIMATOR and b:getCharVar('[Bot]Animator') == 1, 'PUP Call: the Animator is given and worn')
 b = bot({ job = xi.job.PUP, lvl = 30 })
 b.charVars['[Bot]Animator'] = 1
-Pets.command(b, C.CALL)
+run(b, C.CALL)
 check(b.ranged == 0 and not b.bag[xi.item.ANIMATOR], 'PUP Call: a bot that had its Animator once gets no second one')
 b = bot({ job = xi.job.PUP, lvl = 30 })
 b.charVars['[Bot]Animator'] = 1
 b.bag[xi.item.ANIMATOR] = true
-Pets.command(b, C.CALL)
+run(b, C.CALL)
 check(b.ranged == xi.item.ANIMATOR, 'PUP Call: its own Animator from the bag is put back on')
 
--- 4. a Summoner: the squad's choice, paid
-bestAvatar = 'IFRIT'
-b = bot({ job = xi.job.SMN, lvl = 30, target = enemy, mp = 400 })
-check(Pets.command(b, C.CALL) == true and b.spawned[1] == xi.petId.IFRIT, 'SMN Call: the avatar the enemy is weakest to (S.bestFor)')
-check(bestCalls[#bestCalls].target == enemy and bestCalls[#bestCalls].level == 30, 'S.bestFor asked with its enemy and level')
+-- 4. a Summoner: the squad's Summoner (squad_summoner.lua S.ruleCall), with the bot's own MP and pacts
+b = bot({ job = xi.job.SMN, lvl = 30, mp = 400, target = enemy })
+check(run(b, C.CALL + petRule.WHICH_STEP * 105) == true and b.spawned[1] == xi.petId.GARUDA, 'SMN Call: the named avatar')
 check(b.mp == 393, 'SMN Call: the summon MP is paid')
-bestAvatar = nil
-b = bot({ job = xi.job.SMN, lvl = 30, target = enemy })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == true and b.spawned[1] == xi.petId.GARUDA, 'SMN Call: the named avatar')
 b = bot({ job = xi.job.SMN, lvl = 5, target = enemy })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == false and #b.spawned == 0, 'SMN Call: a named avatar above its level: none')
+check(run(b, C.CALL + petRule.WHICH_STEP * 105) == false and #b.spawned == 0, 'SMN Call: a named avatar above its level: none')
 scrolls = true
 b = bot({ job = xi.job.SMN, lvl = 30, target = enemy })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == false, 'SMN Call: spells from scrolls, no pact with Garuda: none')
+check(run(b, C.CALL + petRule.WHICH_STEP * 105) == false, 'SMN Call: spells from scrolls, no pact with Garuda: none')
 b = bot({ job = xi.job.SMN, lvl = 30, target = enemy, spells = { [291] = true } })
-check(Pets.command(b, C.CALL + petRule.WHICH_STEP * 105) == true, 'SMN Call: spells from scrolls, the pact won: Garuda')
+check(run(b, C.CALL + petRule.WHICH_STEP * 105) == true, 'SMN Call: spells from scrolls, the pact won: Garuda')
 scrolls = false
--- (2026-12-09) a Rule Set's Call needs only the summon's MP, as a squad Summoner's (the 50% reserve is the bot's own choice)
 b = bot({ job = xi.job.SMN, lvl = 30, mp = 100, maxMp = 500 })
-check(Pets.command(b, C.CALL) == true and #b.spawned == 1, 'SMN Call by a rule at 20% MP: called, as a squad Summoner')
+check(run(b, C.CALL) == true and #b.spawned == 1, 'SMN Call by a rule at 20% MP: called, as a squad Summoner')
 b = bot({ job = xi.job.SMN, lvl = 30, mp = 3, maxMp = 500 })
-check(Pets.command(b, C.CALL) == false and #b.spawned == 0, 'SMN Call: less MP than the summon costs: none')
+check(run(b, C.CALL) == false and #b.spawned == 0, 'SMN Call: less MP than the summon costs: none')
+b = bot({ job = xi.job.SMN, lvl = 30, mp = 400, pet = pet({ petId = xi.petId.IFRIT }) })
+check(run(b, C.RELEASE) == true and b.despawns == 1, 'SMN Release: the avatar goes')
 
 -- 5. Fight, Heel, Release
 b = bot({ job = xi.job.DRG, pet = pet({}), target = enemy })
-check(Pets.command(b, C.FIGHT) == true and b.attacked[1] == enemy, 'Fight: the pet is sent at its enemy')
-check(Pets.command(b, C.FIGHT) == false, 'Fight: already on it')
+check(run(b, C.FIGHT) == true and b.attacked[1] == enemy, 'Fight: the pet is sent at its enemy')
+check(run(b, C.FIGHT) == false, 'Fight: already on it')
 b = bot({ job = xi.job.DRG, pet = pet({}) })
-check(Pets.command(b, C.FIGHT) == false, 'Fight: no enemy')
+check(run(b, C.FIGHT) == false, 'Fight: no enemy')
 b = bot({ job = xi.job.DRG, pet = pet({ target = enemy }) })
-check(Pets.command(b, C.HEEL) == true and b.retreats == 1, 'Heel: the pet comes back')
-check(Pets.command(b, C.HEEL) == false, 'Heel: an idle pet: nothing')
-b = bot({ job = xi.job.SMN, pet = pet({}) })
-check(Pets.command(b, C.RELEASE) == true and b.despawns == 1, 'Release: the pet is sent away')
-check(Pets.command(b, C.RELEASE) == false, 'Release: no pet')
+check(run(b, C.HEEL) == true and b.retreats == 1, 'Heel: the pet comes back')
+check(run(b, C.HEEL) == false, 'Heel: an idle pet: nothing')
+b = bot({ job = xi.job.DRG, pet = pet({}) })
+check(run(b, C.RELEASE) == true and b.despawns == 1, 'Release: the pet is sent away')
+check(run(b, C.RELEASE) == false, 'Release: no pet')
 
 -- 6. Reward, Repair
+steps = {}
 b = bot({ job = xi.job.BST, pet = pet({ hp = 400 }) })
-check(Pets.command(b, C.REWARD) == true and b.pet.hp == 700, 'Reward: the pet is tended')
-b = bot({ job = xi.job.BST, pet = pet({ hp = 1000 }) })
-check(Pets.command(b, C.REWARD) == false, 'Reward: a pet at full HP: nothing')
+check(run(b, C.REWARD) == true and steps[1][1] == 'tend' and steps[1].byRule == true, 'Reward: the squad\'s tending, by the rule')
+steps = {}
 b = bot({ job = xi.job.DRG, pet = pet({ hp = 400 }) })
-check(Pets.command(b, C.REWARD) == false, 'Reward: not a Beastmaster')
+check(run(b, C.REWARD) == false and #steps == 0, 'Reward: not a Beastmaster')
 b = bot({ job = xi.job.PUP, lvl = 20, pet = pet({ hp = 400 }) })
-check(Pets.command(b, C.REPAIR) == true and b.pet.hp == 750, 'Repair: the squad Puppetmaster\'s share')
+check(run(b, C.REPAIR) == true and b.pet.hp == 750, 'Repair: the squad Puppetmaster\'s share')
 b = bot({ job = xi.job.PUP, lvl = 10, pet = pet({ hp = 400 }) })
-check(Pets.command(b, C.REPAIR) == false, 'Repair: below level 15')
+check(run(b, C.REPAIR) == false, 'Repair: below level 15')
 
--- 7. Maneuver: the real ability, the next missing one of its frame's preset
+-- 7. Maneuver: the real ability, the next missing one of the preset of its frame
 abilities = {}
-b = bot({ job = xi.job.PUP, lvl = 30, pet = pet({}), puppet = 21 })
+b = bot({ job = xi.job.PUP, lvl = 30, pet = pet({}) })
+b.getAutomatonFrame = function()
+    return 33 -- (Valoredge: the melee preset, fire / thunder / wind)
+end
 b.effects[xi.effect.FIRE_MANEUVER] = 1
-check(Pets.command(b, C.MANEUVER) == true and abilities[1].ability == 145, 'Maneuver: Valoredge melee preset, fire up: thunder next')
+check(run(b, C.MANEUVER) == true and abilities[1].ability == 145 and abilities[1].target == b,
+    'Maneuver: Valoredge melee preset, fire up: thunder next, the real ability')
 abilities = {}
-check(Pets.command(b, C.MANEUVER + petRule.WHICH_STEP * 7) == true and abilities[1].ability == 147, 'Maneuver: the named element')
+clock = clock + 20
+check(run(b, C.MANEUVER + petRule.WHICH_STEP * 7) == true and abilities[1].ability == 147, 'Maneuver: the named element')
 abilities = {}
+clock = clock + 20
 b.overload = 60
-check(Pets.command(b, C.MANEUVER) == false and #abilities == 0, 'Maneuver: overload chance too high')
+check(run(b, C.MANEUVER) == false and #abilities == 0, 'Maneuver: overload chance too high')
 b.overload = 0
+clock = clock + 20
 b.effects[xi.effect.OVERLOAD] = 1
-check(Pets.command(b, C.MANEUVER) == false, 'Maneuver: Overloaded')
+check(run(b, C.MANEUVER) == false, 'Maneuver: Overloaded')
 b.effects[xi.effect.OVERLOAD] = 0
-b.recasts[210] = true
-check(Pets.command(b, C.MANEUVER) == false, 'Maneuver: on recast')
+check(run(b, C.MANEUVER) == true, 'Maneuver: again when free')
+abilities = {}
+check(run(b, C.MANEUVER) == false and #abilities == 0, 'Maneuver: the maneuvers\' shared wait (PU.MANEUVER_SECS)')
 
--- 8. the engine's request reaches it through the bot stand-in, and the answer is SQUAD_PET_DONE
+-- 8. the engine's request reaches it through the listener the build registers: the mates' own, answered in SQUAD_PET_DONE
 local GM = dofile(SERVER .. '/modules/custom/lua/gambits_member.lua')
-local handler = GM.BOT_LISTENERS.SQUAD_PET_REQUEST
-check(type(handler) == 'function', 'gambits_member.lua answers SQUAD_PET_REQUEST for a bot')
+check(GM.BOT_LISTENERS == nil, 'gambits_member.lua: no bot-only listener handlers any more')
 b = bot({ job = xi.job.DRG, lvl = 30 })
-handler(b, C.CALL)
+petRule.onRequest(b, C.CALL)
 check(b:getLocalVar('SQUAD_PET_DONE') == 1 and b.spawned[1] == xi.petId.WYVERN, 'request: done = 1 when the pet came out')
-handler(b, C.CALL)
+petRule.onRequest(b, C.CALL)
 check(b:getLocalVar('SQUAD_PET_DONE') == 0, 'request: done = 0 when nothing was done')
 b = bot({ job = xi.job.WAR, lvl = 30 })
-handler(b, C.CALL)
+petRule.onRequest(b, C.FIGHT)
 check(b:getLocalVar('SQUAD_PET_DONE') == 0, 'request: a job with no pet: done = 0')
 
--- 9. the rule build's listener is put on a bot, not reported as unsupported
+-- 9. the rule build's listeners are put on a bot as they are (not on the player), anything else is reported
 local leader = bot({ id = 1, job = xi.job.WAR })
 b = bot({ id = 1002, job = xi.job.DRG })
 local proxy = GM.proxy(b, leader)
 logs = {}
-proxy:addListener('SQUAD_PET_REQUEST', 'SQUAD_PET_REQUEST', function()
-end)
-check(b.listeners ~= nil and b.listeners.SQUAD_PET_REQUEST == handler, 'the build\'s pet listener becomes the bot handler')
+local buildHandler = function()
+end
+for _, event in ipairs({ 'SQUAD_PET_REQUEST', 'SQUAD_PACT_REQUEST', 'SQUAD_ITEM_REQUEST' }) do
+    proxy:addListener(event, event, buildHandler)
+    check(b.listeners ~= nil and b.listeners[event] == buildHandler, string.format('the build\'s %s listener is put on the bot', event))
+end
+
 local unsupported = false
 for _, line in ipairs(logs) do
-    if line:find('SQUAD_PET_REQUEST', 1, true) then
+    if line:find('REQUEST', 1, true) then
         unsupported = true
     end
 end
-check(not unsupported, 'no "unsupported listener" line for pet commands')
+check(not unsupported, 'no "unsupported listener" line for the three requests')
+proxy:addListener('SOMETHING_NEW', 'X', buildHandler)
+check(b.listeners.SOMETHING_NEW == nil and logs[#logs] ~= nil and logs[#logs]:find('SOMETHING_NEW', 1, true) ~= nil,
+    'another listener is reported, not put on the bot')
+local me = bot({ id = 7, job = xi.job.SMN })
+proxy = GM.proxy(me, me)
+proxy:addListener('SQUAD_PACT_REQUEST', 'SQUAD_PACT_REQUEST', buildHandler)
+check(me.listeners == nil, 'the player (!gambits): no listener (Use item, pact and pet rules are left out for you)')
 
--- 10. the source: no read of the removed squad_ws.lua, no bot in squad.lua's skillchain roles
+-- 10. the member layer: a bot's facts
+b = bot({ id = 1003, job = xi.job.SMN, vars = { GAMBIT_LEADER = 1003 } })
+check(members.isCharacter(b) and members.idOf(b) == 1003 and members.ownerOf(b) == b, 'a bot alone: its own id, its own leader')
+b.vars.GAMBIT_LEADER = 0
+check(members.ownerOf(b) == nil, 'a bot no engine runs: no owner')
+
+-- 11. the source: no read of the removed squad_ws.lua, no bot in squad.lua's skillchain roles, no bot-only pet command
 local function read(path)
     local f = assert(io.open(SERVER .. path, 'rb'))
-    local s = f:read('*a')
+    local text = f:read('*a')
     f:close()
-    return s
+    return text
 end
 check(not read('/modules/custom/lua/gambits_member.lua'):find('squad_ws', 1, true), 'gambits_member.lua: no squad_ws.lua')
 check(not read('/modules/custom/lua/bots_party.lua'):find('xi.squad.skillchainRoles', 1, true), 'bots_party.lua: no skillchain roles call')
--- (#69 removed the skillchain roles: weapon skill rules open and close skillchains, for mates and engine-run bots alike)
 check(not read('/modules/custom/lua/squad.lua'):find('local function skillchainRoles', 1, true), 'squad.lua: no skillchain roles')
+check(not read('/modules/custom/lua/bots_pets.lua'):find('function Pets.command', 1, true), 'bots_pets.lua: no Pets.command copy')
 
 print = io.write
 io.write(string.format('test_bots_pet_rules: %d passed, %d failed\n', passed, failed))

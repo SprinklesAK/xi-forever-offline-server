@@ -2221,6 +2221,12 @@ local function fightTurn(bot, h, target)
         pcall(pets.fight, bot, h, target)
     end
 
+    -- (2026-12-09, behaviour library) a Summoner the engine runs has the squad's Summoner instead (its avatar and pacts),
+    -- and medicines and juices come from the mates' code (bots_party.lua P.memberTick)
+    if partyPlay then
+        pcall(partyPlay.memberTick, bot, h)
+    end
+
     -- (2026-12-05, stage 4) a skillchain just formed: a mage bursts it; the fight goes badly: its 2-hour; a tense
     -- moment: Divine Seal, Provoke by the tank, Defender, Sentinel, Convert, Elemental Seal
     -- (unified gambits) a bot the gambit engine runs bursts through its rules ("Magic burst"): only the party's tactics

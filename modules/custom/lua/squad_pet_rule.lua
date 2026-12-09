@@ -26,9 +26,14 @@
 -- these commands (local var SQUAD_PET_BYRULES = 1): the squad's own pet loops (squad.lua petTick, squad_puppet.lua PU.tick)
 -- decide nothing for it, also when the set holds no pet command. They still run for a mate with no set at all (no Stock
 -- sets file) and on an older map server.
+-- (2026-12-09, behaviour library) the same commands for a bot of your party: the engine asks it through the same listener
+-- (its rule build registers it on the bot), and the member's facts come from squad_members.lua (whose settings it plays by,
+-- whether it is a character). A bot's automaton is its own (bots_pets.lua builds it); its jug pets cost it nothing, as before.
 -- This file defines no globals; squad.lua loads it with require.
 -----------------------------------
 local P = {}
+
+local members = require('modules/custom/lua/squad_members')
 
 P.COMMANDS = { CALL = 1, FIGHT = 2, HEEL = 3, REWARD = 4, REPAIR = 5, RELEASE = 6, MANEUVER = 7 }
 P.JOB = { BST = 9, DRG = 14, SMN = 15, PUP = 18 }
@@ -86,7 +91,7 @@ function P.run(mob, command)
     local which
     command, which = P.split(command)
     local job = mob:getMainJob()
-    local master = mob:getMaster()
+    local master = members.ownerOf(mob)
     if master == nil then
         return false
     end
@@ -99,7 +104,7 @@ function P.run(mob, command)
         end
 
         if command == P.COMMANDS.CALL then
-            local has = type(xi.squad.avatarHas) == 'function' and xi.squad.avatarHas(master) or nil
+            local has = type(S.avatarHas) == 'function' and S.avatarHas(mob, master) or nil
             local target = mob:getTarget()
             return type(S.ruleCall) == 'function'
                 and S.ruleCall(mob, master, (target ~= nil and target:isAlive()) and target or nil, GetSystemTime(), has, which) == true

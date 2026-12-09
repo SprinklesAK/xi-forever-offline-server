@@ -185,24 +185,26 @@ function M.proxy(bot, leader)
     end
 
     -- (2026-12-06, parity audit gaps 3 and 7) the rule build's listeners: the engine asks a member to use an item or a Blood
-    -- Pact or a pet command through them (SQUAD_ITEM_REQUEST, SQUAD_PACT_REQUEST, SQUAD_PET_REQUEST). A bot answers with its
-    -- own handler (M.BOT_LISTENERS): a real item from its own bags, a pact of its own avatar, its own pet. Any other listener is reported (M.unsupported), never dropped
+    -- Pact or a pet command through them (SQUAD_ITEM_REQUEST, SQUAD_PACT_REQUEST, SQUAD_PET_REQUEST).
+    -- (2026-12-09, behaviour library) a bot answers with the squad mates' own handlers (squad_item_rule.lua,
+    -- squad_summoner.lua, squad_pet_rule.lua), put on the bot as the build gives them: they ask the member layer for what
+    -- differs (its bags, its own MP, the real job abilities). Any other listener is reported (M.unsupported), never dropped
     -- without a word.
     function proxy:addListener(event, name, fn)
-        -- (2026-12-06 review) the player's own gambits (!gambits): the bot handlers would swap a real Summoner's avatar for
-        -- free and BotUseItem refuses a player; a player's Use item and Blood Pact rules stay their own (no action), as before
+        -- (2026-12-06 review) the player's own gambits (!gambits): no listener. A player's item use, avatar and pet are the
+        -- player's own (the squad's code would call a free avatar or pet for you, and a bot's item use refuses a player), so
+        -- the Gambits editor offers no Use item, Blood Pact or pet command rule for you (gambits_squad.lua)
         if not (type(BotIsBot) == 'function' and BotIsBot(bot:getID())) then
             return
         end
 
-        local handler = M.BOT_LISTENERS[event]
-        if handler == nil then
+        if not M.SHARED_LISTENERS[event] then
             M.unsupported(string.format('listener %s', tostring(event)))
             return
         end
 
         bot:removeListener(name)
-        bot:addListener(event, name, handler)
+        bot:addListener(event, name, fn)
     end
 
     -- (2026-12-06) a call the build makes that this stand-in does not know: reported once per name (map-server.log), then a
@@ -227,123 +229,8 @@ function M.unsupported(what)
     print(string.format('[gambits] the squad rule build asked a bot member for %s, which the bot stand-in does not support (gambits_member.lua)', what))
 end
 
--- an item of that id in the bot's main bag: its slot, or nil
-local function itemSlot(bot, itemId)
-    local ok, items = pcall(function()
-        return bot:getItems(xi.inv.INVENTORY)
-    end)
-
-    for _, item in ipairs((ok and items) or {}) do
-        local okI, id, slot = pcall(function()
-            return item:getID(), item:getSlotID()
-        end)
-
-        if okI and id == itemId and slot then
-            return slot
-        end
-    end
-
-    return nil
-end
-
-M.ITEM_GAP = 5 -- seconds between two item uses of a bot's "Use item" rules
-
-M.BOT_LISTENERS =
-{
-    -- "Use item" (squad_item_rule.lua for a mate): a bot uses the item from its own bag, as a player does, when it would do
-    -- something now (the same test as for a mate: a status it cures is on, HP / MP missing, no Refresh yet)
-    SQUAD_ITEM_REQUEST = function(bot, itemId)
-        local used = false
-        pcall(function()
-            local itemRule = require('modules/custom/lua/squad_item_rule')
-            if not itemRule.useful(bot, itemId) then
-                return
-            end
-
-            -- (a character's item use takes a moment, a squad mate's is at once: one use at a time, or a second Echo Drops
-            -- went before the first one had worked)
-            if os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < M.ITEM_GAP then
-                return
-            end
-
-            local slot = itemSlot(bot, itemId)
-            if slot and type(BotUseItem) == 'function' then
-                used = BotUseItem(bot:getID(), xi.inv.INVENTORY, slot) == true
-                if used then
-                    bot:setLocalVar('GAMBIT_ITEM_AT', os.time())
-                end
-            end
-        end)
-
-        bot:setLocalVar('SQUAD_ITEM_USED', used and 1 or 0)
-    end,
-
-    -- a Blood Pact rule: the bot's avatar uses the pact when it is the pact's avatar and the pact is ready. Another avatar
-    -- out: it calls the pact's avatar instead (as a squad Summoner switches, squad_summoner.lua; a bot calls its pets the
-    -- way bots_pets.lua does), when it may (its level; with "Spells from scrolls" on, only an avatar it has the pact of),
-    -- and the pact goes on the next pass. No avatar out: the rule waits (bots_pets.lua calls one).
-    SQUAD_PACT_REQUEST = function(bot, aim, abilityId)
-        local accepted = false
-        pcall(function()
-            local pet = bot:getPet()
-            if pet == nil or type(BotAbility) ~= 'function' then
-                return
-            end
-
-            local S = require('modules/custom/lua/squad_summoner')
-            local avatar
-            for name, entry in pairs(S.PACTS) do
-                if xi.jobAbility[name] == abilityId then
-                    avatar = entry[1]
-                end
-            end
-
-            if avatar and string.upper(pet:getName()) ~= avatar then
-                -- (2026-12-06 review) at most one swap every 30 s: two pact rules for two avatars must not swap back and forth
-                if os.time() < bot:getLocalVar('BOT_PACT_SWAP_AT') then
-                    return
-                end
-
-                bot:setLocalVar('BOT_PACT_SWAP_AT', os.time() + 30)
-                local spell = xi.magic.spell[avatar]
-                local scrolls = xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn()
-                if
-                    xi.petId[avatar] and
-                    spell and
-                    (not scrolls or bot:hasSpell(spell)) and
-                    (GetSpell(spell):getLevel(xi.job.SMN) or 255) <= bot:getMainLvl()
-                then
-                    bot:despawnPet()
-                    bot:spawnPet(xi.petId[avatar])
-                end
-
-                return
-            end
-
-            if bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
-                return
-            end
-
-            accepted = BotAbility(bot:getID(), abilityId, aim) == true
-        end)
-
-        bot:setLocalVar('SQUAD_PACT_ACCEPTED', accepted and 1 or 0)
-    end,
-
-    -- (Gambits-only plan) a pet command rule (Call, Fight, Heel, Reward, Repair, Release, Maneuver; squad_pet_rule.lua for a
-    -- mate): the bot does it with its own pet (bots_pets.lua Pets.command) and answers at once in SQUAD_PET_DONE
-    SQUAD_PET_REQUEST = function(bot, command)
-        local ok, done = pcall(function()
-            return require('modules/custom/lua/bots_pets').command(bot, command)
-        end)
-
-        if not ok then
-            print(string.format('[gambits] %s: pet command failed: %s', bot:getName(), tostring(done)))
-        end
-
-        bot:setLocalVar('SQUAD_PET_DONE', (ok and done == true) and 1 or 0)
-    end,
-}
+-- the rule build's listeners a bot takes as they are (the mates' own handlers, run on the bot itself)
+M.SHARED_LISTENERS = { SQUAD_ITEM_REQUEST = true, SQUAD_PACT_REQUEST = true, SQUAD_PET_REQUEST = true }
 
 -- what the squad's rule builders put the rules into when squad.lua has no spawnRules (an older squad.lua): this bot's engine
 function M.target(bot)
