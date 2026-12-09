@@ -304,6 +304,26 @@ auto RoleBit(G_TARGET target) -> uint8
     }
 }
 
+// XI: Forever Offline (2026-12-09, unification phase 4) a Use item / Blood Pact / pet command rule is answered by the squad's
+// Lua (squad_item_rule, squad_summoner, squad_pet_rule) through a listener squad.lua puts on a squad mate and squad_members.lua /
+// gambits_member.lua on a bot. Without one such a rule never acts: said once per member and kind in the log, not a silent no-op.
+// (Host methods were weighed instead: they would only trigger the same listeners, so the Lua answer stays one implementation.)
+auto HasRuleAnswerer(CBattleEntity* POwner, const char* listener) -> bool
+{
+    if (POwner->PAI->EventHandler.hasListener(listener))
+    {
+        return true;
+    }
+
+    static std::set<std::string> told;
+    if (told.insert(fmt::format("{}:{}", POwner->id, listener)).second)
+    {
+        ShowWarning(fmt::format("[gambit] {}: a rule needs {} but nothing answers it on this member: the rule never acts", POwner->getName(), listener));
+    }
+
+    return false;
+}
+
 auto nowSeconds() -> uint32
 {
     return static_cast<uint32>(std::time(nullptr)); // (the epoch Lua's os.time() uses: squad.lua reads and writes these)
@@ -1757,7 +1777,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             {
                 // (2026-11-30) ask the squad Summoner code (squad_summoner.lua S.requestFromEngine) to have the avatar use this
                 // pact on the rule's target; it answers in SQUAD_PACT_ACCEPTED at once (squad_pact_rule.h)
-                if (target != nullptr)
+                if (target != nullptr && HasRuleAnswerer(POwner, "SQUAD_PACT_REQUEST"))
                 {
                     const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                     POwner->SetLocalVar("SQUAD_PACT_ACCEPTED", 0);
@@ -1771,6 +1791,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             {
                 // (2026-12-03, D14) ask squad_item_rule.lua to use the item on the mate; it answers in SQUAD_ITEM_USED at once
                 // (1 = used: the item is gone and the mate's turn with it; 0 = it has none, or nothing to use it for)
+                if (!HasRuleAnswerer(POwner, "SQUAD_ITEM_REQUEST"))
+                {
+                    continue;
+                }
+
                 const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                 POwner->SetLocalVar("SQUAD_ITEM_USED", 0);
                 POwner->PAI->EventHandler.triggerListener("SQUAD_ITEM_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
@@ -1780,6 +1805,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             {
                 // (Gambits-only plan, phase 2c) ask squad_pet_rule.lua to carry the pet command out; it answers in
                 // SQUAD_PET_DONE at once (1 = done: the rule's wait starts; 0 = not now: no pet to call, on recast ...)
+                if (!HasRuleAnswerer(POwner, "SQUAD_PET_REQUEST"))
+                {
+                    continue;
+                }
+
                 const auto ruleIndex = static_cast<uint32>(&gambit - gambits.data()) + 1;
                 POwner->SetLocalVar("SQUAD_PET_DONE", 0);
                 POwner->PAI->EventHandler.triggerListener("SQUAD_PET_REQUEST", POwner, static_cast<uint32>(action.select_arg), ruleIndex);
