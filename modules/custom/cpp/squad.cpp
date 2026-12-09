@@ -68,6 +68,7 @@
 #include "map/ai/controllers/trust_controller.h"
 #include "map/ai/helpers/gambits_container.h"
 #include "map/ai/helpers/squad_cast_approach.h"
+#include "map/ai/helpers/squad_engage.h"
 #include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
 #include "map/ai/helpers/pathfind/path_builder.h" // (SquadPathLength)
@@ -2256,6 +2257,105 @@ auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const 
     return { static_cast<int32>(foes.size()), std::string(foes.front()->getName()), static_cast<int32>(foes.front()->targid) };
 }
 
+// XI: Forever Offline (2026-12-09, unification phase 4b) the squad's engage and target decisions (squad_engage.h), the same
+// functions a squad mate's controller calls, for bots.lua (xi.bots.orderedTarget, fightOnTarget, campTarget, fightPause). Each
+// takes the player (the leader) and, where it matters, the member; nil / false when an argument is not there.
+namespace
+{
+
+auto engageBattle(CLuaBaseEntity* entity) -> CBattleEntity*
+{
+    if (entity == nullptr)
+    {
+        return nullptr;
+    }
+
+    return dynamic_cast<CBattleEntity*>(entity->GetBaseEntity());
+}
+
+auto engageChar(CLuaBaseEntity* entity) -> CCharEntity*
+{
+    if (entity == nullptr)
+    {
+        return nullptr;
+    }
+
+    return dynamic_cast<CCharEntity*>(entity->GetBaseEntity());
+}
+
+auto engageLua(CBattleEntity* PEntity) -> std::optional<CLuaBaseEntity>
+{
+    if (PEntity == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    return CLuaBaseEntity(PEntity);
+}
+
+} // namespace
+
+// Lua: SquadOrderedTarget(player) -> the monster of the player's !squad attack order, or nil (the order ends when it is stale)
+auto squadOrderedTarget(CLuaBaseEntity* player) -> std::optional<CLuaBaseEntity>
+{
+    return engageLua(squad::engage::OrderedTarget(engageChar(player)));
+}
+
+// Lua: SquadFightOnTarget(player, member) -> the party's fight for this member under !squad fighton, or nil
+auto squadFightOnTarget(CLuaBaseEntity* player, CLuaBaseEntity* member) -> std::optional<CLuaBaseEntity>
+{
+    return engageLua(squad::engage::FightOnTarget(engageChar(player), engageBattle(member)));
+}
+
+// Lua: SquadCampFocus(player, x, y, z) -> the monster the camp at (x, y, z) fights first (the puller brought it), or nil
+auto squadCampFocus(CLuaBaseEntity* player, const float x, const float y, const float z) -> std::optional<CLuaBaseEntity>
+{
+    auto* PChar = engageChar(player);
+    if (PChar == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    position_t camp = PChar->loc.p;
+    camp.x          = x;
+    camp.y          = y;
+    camp.z          = z;
+    return engageLua(squad::engage::CampFocus(PChar, camp));
+}
+
+// Lua: SquadCampFightRadius(player) -> how close to the camp spot a monster must be for the camp to fight it (!squad camp fight)
+auto squadCampFightRadius(CLuaBaseEntity* player) -> float
+{
+    return squad::engage::CampFightRadius(engageChar(player));
+}
+
+// Lua: SquadJoinsFight(player, member, windowMs) -> true when the member, not yet in the player's fight, joins it now (!squad
+// engage; windowMs: how long the player's melee swing counts, the member's own think interval included)
+auto squadJoinsFight(CLuaBaseEntity* player, CLuaBaseEntity* member, const uint32 windowMs) -> bool
+{
+    auto* PChar   = engageChar(player);
+    auto* PMember = engageBattle(member);
+    if (PChar == nullptr || PMember == nullptr)
+    {
+        return false;
+    }
+
+    const bool waiting = squad::engage::EngageWaitingOn(PMember, PChar->GetBattleTarget());
+    return squad::engage::JoinsMasterFight(PChar, PMember, std::chrono::milliseconds(windowMs), waiting);
+}
+
+// Lua: SquadEngageDelayPassed(member, monster) -> true once the member's engage delay (!squad delay) passed for this monster
+auto squadEngageDelayPassed(CLuaBaseEntity* member, CLuaBaseEntity* monster) -> bool
+{
+    auto* PMember = engageBattle(member);
+    if (PMember == nullptr)
+    {
+        return true;
+    }
+
+    return squad::engage::EngageDelayPassed(PMember, engageBattle(monster), timer::now());
+}
+
 // Lua: SquadFoesOn(mate) -> how many monsters fighting the party within 30 yalms of the mate have the mate as their target
 // (F18, 2026-11-27: a mate only rests in a fight with nothing on it)
 auto squadFoesOn(CLuaBaseEntity* mate) -> int32
@@ -2563,6 +2663,13 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it
         ::lua.set_function("SquadPartyFoes", squadPartyFoes); // (B1) links and pets still on the party at camp
         ::lua.set_function("SquadFoesOn", squadFoesOn);       // (F18) monsters on one mate
+        // (2026-12-09, unification phase 4b) engage and target decisions shared with the squad mates' controller (squad_engage.h)
+        ::lua.set_function("SquadOrderedTarget", squadOrderedTarget);
+        ::lua.set_function("SquadFightOnTarget", squadFightOnTarget);
+        ::lua.set_function("SquadCampFocus", squadCampFocus);
+        ::lua.set_function("SquadCampFightRadius", squadCampFightRadius);
+        ::lua.set_function("SquadJoinsFight", squadJoinsFight);
+        ::lua.set_function("SquadEngageDelayPassed", squadEngageDelayPassed);
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
         // (F21), the burst tier cap (F10), WAKE / rest in fights (F18) and the chat cast results far / approach / stepin (B9, B11)
         ::lua.set_function("SquadCondSubjectEngine", []() -> int32 { return 1; });

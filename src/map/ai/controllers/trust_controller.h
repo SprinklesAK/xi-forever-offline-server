@@ -83,9 +83,7 @@ public:
 
     // FFXI Offline squad (B1, F2): the monsters fighting PMaster's party within radius of anchor, nearest first (squad_threat.h)
     static auto PartyFoes(CCharEntity* PMaster, const position_t& anchor, float radius) -> std::vector<CBattleEntity*>;
-    static constexpr float CampFightReach = { 20.0f }; // = CampFightRadius in trust_controller.cpp (squad.lua ATTACK_CAMP_REACH)
-    // (2026-12-01) the monster the camp at `camp` fights first (the one the puller brought), or nullptr; any member's engine asks
-    static auto CampFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*;
+    static constexpr float CampFightReach = { 20.0f }; // = squad::engage::CampFightMost (squad.lua ATTACK_CAMP_REACH)
 
     // FFXI Offline squad (B5): true while this mate cannot get closer to the one it follows (squad_follow.h)
     auto IsStuck() const -> bool
@@ -142,8 +140,6 @@ private:
     timer::time_point m_LastRangedAttackTime;
     timer::time_point m_CampRepath; // FFXI Offline squad camp: last re-path towards the camp spot or the pull target
     timer::time_point m_CampPullTry; // FFXI Offline squad camp: the puller's last pull spell or ranged shot
-    uint32            m_EngageWaitTarget = 0; // FFXI Offline squad: the monster this mate is waiting to engage (engage delay)
-    timer::time_point m_EngageWaitSince;      // ...and since when
     trust_hold::State m_ScriptHold;           // XI: Forever Offline: the script hold, one state for both bits (trust_hold.h)
 
     bool m_OutOfPlace = false; // (IsOutOfPlace)

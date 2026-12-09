@@ -27,6 +27,7 @@
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
 #include "ai/helpers/squad_cast_approach.h"
+#include "ai/helpers/squad_engage.h"
 #include "ai/helpers/squad_follow.h"
 #include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
 #include "ai/helpers/squad_position.h"
@@ -83,13 +84,12 @@ enum TRUST_MOVEMENT_TYPE : int8
 };
 
 // FFXI Offline squad camp (squad.lua: !squad camp / !squad pull). Squad mates (local var SQUAD_ID) with SQUAD_CAMP
-// set hold a spot around the camp instead of following you, fight what comes within CampFightRadius of it (even when
+// set hold a spot around the camp instead of following you, fight what comes within squad::engage::CampFightRadius of it (even when
 // you are not engaged: a mate pulled it, or you are resting), and let go of anything farther than CampLeash.
 // A mate with SQUAD_PULL_PHASE 1 runs out to SQUAD_PULL_TARGET (a mob's targid) and engages it; once the mob is
 // engaged (2) it runs back to camp, and at camp the phase goes back to 0 and the fight is on.
 // The camp position is in SQUAD_CAMP_X / _Y / _Z, as yalms * 100 + 10000000 (local vars are unsigned).
 constexpr float CampHoldRadius  = 2.5f;
-constexpr float CampFightRadius = 20.0f; // (the default and the most; campFightRadius below gives the player's own)
 constexpr float CampLeash       = 30.0f;
 
 auto campOf(const CBaseEntity* PTrust, position_t& camp) -> bool
@@ -213,63 +213,6 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
     return out;
 }
 
-namespace
-{
-// (2026-12-01, Discord Josh / FalconX51; the owner's choice) the monster the camp fights first: the one the puller brought.
-// squad.lua sets SQUAD_CAMP_FOCUS (its targid) on the player when a pull reaches camp; with an early pull the new monster
-// waits until the one before is dead. Links and anything else that comes are fought after it. None while it is gone.
-// XI: Forever Offline (2026-12-08, Discord Jaymz: "pulls don't reach camp") how close to the camp spot a monster must be for the
-// camp to fight it: the player's own choice (char var SQUAD_CAMP_FIGHT: 5-20 yalms, !squad camp fight), else 20 as before. A
-// smaller radius lets the puller bring the monster all the way in before the others start on it.
-auto campFightRadius(CCharEntity* PMaster) -> float
-{
-    if (PMaster == nullptr)
-    {
-        return CampFightRadius;
-    }
-
-    // (2026-12-08, audit P4) asked several times a tick for every mate at a camp: the stored value is read once per player
-    // and tick (0.4 s); a change with !squad camp fight shows within that time. The map server runs its ticks on one thread.
-    static uint32            lastMaster = 0;
-    static timer::time_point lastAt{};
-    static float             lastValue = CampFightRadius;
-    const auto               now       = timer::now();
-    if (PMaster->id == lastMaster && now - lastAt < 400ms)
-    {
-        return lastValue;
-    }
-
-    const int32 own = charutils::GetCharVar(PMaster, "SQUAD_CAMP_FIGHT");
-    lastMaster      = PMaster->id;
-    lastAt          = now;
-    lastValue       = (own >= 5 && own <= 20) ? static_cast<float>(own) : CampFightRadius;
-    return lastValue;
-}
-
-auto campFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
-{
-    const auto targid = PMaster != nullptr ? PMaster->GetLocalVar("SQUAD_CAMP_FOCUS") : 0;
-    if (targid == 0)
-    {
-        return nullptr;
-    }
-
-    auto* PMob = dynamic_cast<CMobEntity*>(PMaster->GetEntity(static_cast<uint16>(targid), TYPE_MOB));
-    if (PMob == nullptr || PMob->isDead() || PMob->status == xi::Status::Disappear || !PMob->PAI->IsEngaged() ||
-        distance(PMob->loc.p, camp) > campFightRadius(PMaster))
-    {
-        return nullptr;
-    }
-
-    return PMob;
-}
-} // namespace
-
-auto CTrustController::CampFocus(CCharEntity* PMaster, const position_t& camp) -> CBattleEntity*
-{
-    return campFocus(PMaster, camp);
-}
-
 // FFXI Offline squad (B1): the nearest monster fighting the party at this camp. The one a mate is pulling in is left to the pull
 // (squad.lua holds the camp until it is close, so nobody runs out to meet it), as before. (2026-12-01) The camp's focus first.
 auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
@@ -280,7 +223,7 @@ auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
         return nullptr;
     }
 
-    if (auto* PFocus = campFocus(PMaster, camp); PFocus != nullptr)
+    if (auto* PFocus = squad::engage::CampFocus(PMaster, camp); PFocus != nullptr)
     {
         return PFocus;
     }
@@ -298,7 +241,7 @@ auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
     });
     // clang-format on
 
-    for (auto* PFoe : PartyFoes(PMaster, camp, campFightRadius(PMaster)))
+    for (auto* PFoe : PartyFoes(PMaster, camp, squad::engage::CampFightRadius(PMaster)))
     {
         if (std::find(pulling.begin(), pulling.end(), PFoe->targid) == pulling.end())
         {
@@ -516,7 +459,7 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         {
             // (2026-12-01) the camp's focus first (campFocus): the pulled monster before links, the old one before an early
             // pull's new one. While you fight yourself, your target decides, as before.
-            if (auto* PFocus = campFocus(PMaster, camp); PFocus != nullptr && PFocus != PTarget)
+            if (auto* PFocus = squad::engage::CampFocus(PMaster, camp); PFocus != nullptr && PFocus != PTarget)
             {
                 PTrust->PAI->Internal_ChangeTarget(EntityId(PFocus));
             }
@@ -543,7 +486,7 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
         }
     }
 
-    if (inCamp && PMob && distance(PMob->loc.p, camp) > campFightRadius(PMaster))
+    if (inCamp && PMob && distance(PMob->loc.p, camp) > squad::engage::CampFightRadius(PMaster))
     {
         PMob = nullptr; // (what you are fighting out there is not the camp's fight)
     }
@@ -849,7 +792,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         if (PMaster->PAI->IsEngaged())
         {
             auto* PTarget = PMaster->GetBattleTarget();
-            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
+            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= squad::engage::CampFightRadius(PMaster))
             {
                 PFight = PTarget;
             }
@@ -858,7 +801,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         if (PFight == nullptr && !PMaster->PAI->IsEngaged())
         {
             // (!squad attack at a camp) a monster the player pointed out, if it is within the camp's reach
-            if (auto* POrdered = OrderedTarget(); POrdered != nullptr && distance(POrdered->loc.p, camp) <= campFightRadius(PMaster))
+            if (auto* POrdered = OrderedTarget(); POrdered != nullptr && distance(POrdered->loc.p, camp) <= squad::engage::CampFightRadius(PMaster))
             {
                 PFight = POrdered;
             }
@@ -876,7 +819,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
             }
 
             auto* PTarget = POther->GetBattleTarget();
-            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
+            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= squad::engage::CampFightRadius(PMaster))
             {
                 PFight = PTarget;
             }
@@ -899,7 +842,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         {
             if (PFight == nullptr)
             {
-                m_EngageWaitTarget = 0;
+                squad::engage::EngageWaitReset(POwner);
             }
 
             CampHold(camp);
@@ -915,47 +858,17 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
         co_return;
     }
 
-    const auto masterLastAttackTime = static_cast<CPlayerController*>(PMaster->PAI->GetController())->getLastAttackTime();
-    const bool masterMeleeSwing     = masterLastAttackTime > timer::now() - 1s;
-
-    bool trustEngageCondition = false;
-    // NOTE: charvars are now cached, this is essentially a localvar read now.
-    switch (charutils::GetCharVar(PMaster, "TrustEngageType"))
-    {
-        case 1: // Master engages a monster, no melee swing required
-        {
-            trustEngageCondition = PMaster->GetBattleTarget();
-            break;
-        }
-        case 0: // Nothing set
-            // (XI: Forever Offline, 2026-11-22, the user: "when you press attack it will send your squad to attack even
-            // if you don't hit them, so mages can do this apart") for squad mates nothing set means "as soon as you
-            // engage". The retail rule below is !squad engage normal, which sets 2.
-            if (POwner->GetLocalVar("SQUAD_ID") != 0)
-            {
-                trustEngageCondition = PMaster->GetBattleTarget();
-                break;
-            }
-
-            [[fallthrough]];
-        default: // Something invalid set
-        {
-            // Default retail behavior: Master engages a monster and executes a melee swing
-            trustEngageCondition = PMaster->GetBattleTarget() && masterMeleeSwing;
-            break;
-        }
-    }
-
     constexpr uint16 modelID_Cornelia = 3119; // Cornielia does not have an Attack Schedule so do not engage.
 
+    // !squad engage (TrustEngageType) decides when a mate joins the player's fight (squad::engage::JoinsMasterFight, as for a bot).
     // (2026-11-21, Jon Tanta: a mate with !squad delay 1-10 and the default engage type never engaged) the default rule only
     // counts the master's melee swing for one second, and every time that window closed the wait started over. A wait
     // already running for the master's current target now keeps going; it is only dropped when the master stops fighting
     // or changes target.
     const CBattleEntity* PMasterTarget   = PMaster->GetBattleTarget();
-    const bool           waitingOnTarget = m_EngageWaitTarget != 0 && PMasterTarget != nullptr && m_EngageWaitTarget == PMasterTarget->id;
+    const bool           waitingOnTarget = squad::engage::EngageWaitingOn(POwner, PMasterTarget);
 
-    if (PMaster->PAI->IsEngaged() && (trustEngageCondition || waitingOnTarget) && POwner->GetModelId() != modelID_Cornelia)
+    if (squad::engage::JoinsMasterFight(PMaster, POwner, squad::engage::SwingWindow, waitingOnTarget) && POwner->GetModelId() != modelID_Cornelia)
     {
         // FFXI Offline squad: a mate with an engage delay (!squad delay) waits that long after you engage, e.g. so the tank gets hate first
         if (EngageDelayPassed(PMasterTarget))
@@ -976,7 +889,7 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
     }
     else if (!PMaster->PAI->IsEngaged() || PMasterTarget == nullptr)
     {
-        m_EngageWaitTarget = 0;
+        squad::engage::EngageWaitReset(POwner);
     }
 
     // XI: Forever Offline (2026-11-30): the idle ring. The player stands still out of a fight with Idle on: squad.lua keeps
@@ -1096,84 +1009,28 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
     co_return;
 }
 
-// FFXI Offline squad (2026-11-22, Hasuko: "I'm a WHM. I shouldn't have to pull my weapon"): !squad attack sends the
-// squad at the player's target without the player engaging. squad.lua writes the monster's targid, the zone and the
-// time into the player's local vars SQUAD_ATTACK_TARGET / SQUAD_ATTACK_ZONE / SQUAD_ATTACK_SEEN. This returns that
-// monster while the order stands, and drops the order when the monster is dead or gone, the player is dead or in
-// another zone, the monster is farther than OrderLeash from the player, or no mate has looked at the order for
-// OrderStaleSec (nobody was out: the same monster must not be attacked again after it comes back).
-constexpr float  OrderLeash    = 60.0f;
-constexpr uint32 OrderStaleSec = 15;
-
+// FFXI Offline squad (2026-11-22): !squad attack, the monster the player sent the squad at (2026-12-09, unification phase 4b:
+// the rules are squad::engage::OrderedTarget, which bots.lua uses through SquadOrderedTarget)
 auto CTrustController::OrderedTarget() -> CBattleEntity*
 {
-    auto* PMaster = static_cast<CBattleEntity*>(POwner->PMaster);
-    if (PMaster == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0)
+    if (POwner->GetLocalVar("SQUAD_ID") == 0)
     {
         return nullptr;
     }
 
-    const uint32 targid = PMaster->GetLocalVar("SQUAD_ATTACK_TARGET");
-    if (targid == 0)
-    {
-        return nullptr;
-    }
-
-    const uint32 now  = earth_time::timestamp();
-    const uint32 seen = PMaster->GetLocalVar("SQUAD_ATTACK_SEEN");
-    auto*        PMob = dynamic_cast<CMobEntity*>(POwner->GetEntity(static_cast<uint16>(targid), TYPE_MOB));
-    if (PMob == nullptr || PMob->isDead() || PMob->status == xi::Status::Disappear || PMob->allegiance != xi::Allegiance::Mob ||
-        PMaster->isDead() || PMaster->GetLocalVar("SQUAD_ATTACK_ZONE") != static_cast<uint32>(static_cast<uint16>(PMaster->getZone())) ||
-        now > seen + OrderStaleSec || distance(PMob->loc.p, PMaster->loc.p) > OrderLeash)
-    {
-        PMaster->SetLocalVar("SQUAD_ATTACK_TARGET", 0);
-        return nullptr;
-    }
-
-    PMaster->SetLocalVar("SQUAD_ATTACK_SEEN", now);
-    return PMob;
+    return squad::engage::OrderedTarget(dynamic_cast<CCharEntity*>(POwner->PMaster));
 }
 
-// XI: Forever Offline (2026-11-30, the owner): "fight on without me". With the player's char var SQUAD_FIGHT_ON set (!squad fighton
-// on, off by default), a squad mate outside a camp does not drop the fight when the player sheathes, and joins one the player did
-// not start with his weapon: a monster fighting the party (it targets the player or a member, or has enmity on one, PartyFoes)
-// within squad::threat::FightOnRadius of the player. It never picks a monster nobody has touched. Walking more than that away from
-// the fight lets it go; so does turning the setting off. The player engaged, a camp, or !squad attack: unchanged (they come first).
+// XI: Forever Offline (2026-11-30, the owner): !squad fighton, the party's fight goes on without the player's weapon
+// (squad::engage::FightOnTarget, as for a bot through SquadFightOnTarget)
 auto CTrustController::FightOnTarget() -> CBattleEntity*
 {
-    auto* PMaster = dynamic_cast<CCharEntity*>(POwner->PMaster);
-    if (PMaster == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0 || PMaster->isDead() || PMaster->PAI->IsEngaged() ||
-        charutils::GetCharVar(PMaster, "SQUAD_FIGHT_ON") == 0 ||
-        PMaster->GetLocalVar("SQUAD_FIGHT_ON_HOLD") > earth_time::timestamp()) // (!squad stop: called off for 30 s)
+    if (POwner->GetLocalVar("SQUAD_ID") == 0)
     {
         return nullptr;
     }
 
-    position_t camp{};
-    if (campOf(static_cast<CTrustEntity*>(POwner), camp))
-    {
-        return nullptr; // (a camp has its own fight rules)
-    }
-
-    const auto foes = PartyFoes(PMaster, PMaster->loc.p, squad::threat::FightOnRadius);
-    std::vector<uint32_t> ids;
-    ids.reserve(foes.size());
-    for (const auto* PFoe : foes)
-    {
-        ids.push_back(PFoe->id);
-    }
-
-    const auto* PNow = POwner->GetBattleTarget();
-    const auto  pick = squad::threat::FightOnPick(PNow != nullptr ? PNow->id : 0, ids.data(), static_cast<int>(ids.size()));
-    for (auto* PFoe : foes)
-    {
-        if (PFoe->id == pick)
-        {
-            return PFoe;
-        }
-    }
-
-    return nullptr;
+    return squad::engage::FightOnTarget(dynamic_cast<CCharEntity*>(POwner->PMaster), POwner);
 }
 
 // camp: stand on its own spot around the camp (one per party slot)
@@ -1194,34 +1051,18 @@ auto CTrustController::ScriptHolds(const uint32 bit) -> bool
 }
 
 // FFXI Offline squad: true once this mate's engage delay (local var SQUAD_ENGAGE_DELAY, ms) has passed for this monster
+// (squad::engage::EngageDelayPassed, the wait kept on the mate as on a bot)
 auto CTrustController::EngageDelayPassed(const CBattleEntity* PTarget) -> bool
 {
     // XI: Forever Offline: a script holds the stock engage until its own test lets it go (ScriptHolds). The wait for this monster
     // keeps running meanwhile, so the engage follows the moment the hold is lifted even if the master's swing is long past.
     if (ScriptHolds(trust_hold::HoldEngage))
     {
-        if (PTarget != nullptr && m_EngageWaitTarget != PTarget->id)
-        {
-            m_EngageWaitTarget = PTarget->id;
-            m_EngageWaitSince  = m_Tick;
-        }
-
+        squad::engage::EngageWaitStart(POwner, PTarget, m_Tick);
         return false;
     }
 
-    const uint32 delayMs = POwner->GetLocalVar("SQUAD_ENGAGE_DELAY");
-    if (delayMs == 0 || PTarget == nullptr)
-    {
-        return true;
-    }
-
-    if (m_EngageWaitTarget != PTarget->id)
-    {
-        m_EngageWaitTarget = PTarget->id;
-        m_EngageWaitSince  = m_Tick;
-    }
-
-    return m_Tick - m_EngageWaitSince >= std::chrono::milliseconds(delayMs);
+    return squad::engage::EngageDelayPassed(POwner, PTarget, m_Tick);
 }
 
 void CTrustController::RingHold(CCharEntity* PMaster)

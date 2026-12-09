@@ -25,6 +25,7 @@
 #include "gambits_support.h"
 #include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
+#include "squad_engage.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
 #include "squad_party_role.h"
@@ -4049,7 +4050,7 @@ auto CGambitsContainer::WakeTargetNow() const -> CBattleEntity*
     // (a bot at a camp too since 2026-12-09: before, only a squad mate looked at the camp's focus)
     if (const auto camp = m_Host->CampCentre(); PWake == nullptr && camp.has_value())
     {
-        PWake = CTrustController::CampFocus(PMaster, camp.value());
+        PWake = squad::engage::CampFocus(PMaster, camp.value());
     }
 
     if (PWake == nullptr)
