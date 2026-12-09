@@ -3481,7 +3481,7 @@ end
 -- R.parse with squad_requests_data.lua): the same words, shorthand ("snk", "d2", "prot"), tiers ("cure 4", "cure iv"),
 -- bundles ("stealth"), status phrases ("im poisoned") and targets ("all haste", "haste all", "cure Lina") as the mates.
 -- Each request it finds is handed to the bots' runner as the spell's own name with its target ("cure iv all",
--- "raise Tatako"). No tier asked: the best tier a bot of the party knows, as a mate tries its best tier first. nil when
+-- "raise Tatako"). No tier asked: the best tier a bot of the party can cast, as a mate tries its best tier first. nil when
 -- the parser finds no request (the line is read as before: a spell or ability by its full name).
 local function squadParserLines(player, text)
     -- (squad_requests.lua is loaded by the module loader as the global SQUAD_REQ; a second require of it fails)
@@ -3545,7 +3545,8 @@ local function squadParserLines(player, text)
             for i = #fam.spells, 1, -1 do
                 local id = name == nil and xi.magic.spell[fam.spells[i]] or nil
                 for _, caster in ipairs(casters) do
-                    if name == nil and id ~= nil and caster:hasSpell(id) then
+                    -- (it knows the spell and its job and level allow it: requestCanCast, the runner's own test)
+                    if name == nil and id ~= nil and requestCanCast(caster, id) then
                         name = fam.spells[i]
                     end
                 end
