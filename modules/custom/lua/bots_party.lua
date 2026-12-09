@@ -535,11 +535,8 @@ function P.engineDrives(bot, leader)
 
     bot:setLocalVar('GAMBIT_LEADER', leader:getID())
     syncRuleSet(leader, bot)
-    -- who opens and who closes a skillchain, mates and engine-run bots of the party together (squad.lua, every few seconds)
-    if type(xi.squad.skillchainRoles) == 'function' and os.time() >= leader:getLocalVar('SQUAD_SC_BOTS_AT') then
-        leader:setLocalVar('SQUAD_SC_BOTS_AT', os.time() + 4)
-        pcall(xi.squad.skillchainRoles, leader)
-    end
+    -- (Gambits-only plan: weapon skills only by rules) no skillchain role from squad.lua: its Rule Set (its own or the Stock
+    -- set) opens and closes skillchains, as for a squad mate
 
     local key = string.format('%d:%d:%d:%d:%d:%s', leader:getID(), bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(),
         GM.settingsKey(leader, bot))
@@ -605,6 +602,12 @@ function P.engineStop(bot)
     -- (2026-12-06 review) what the squad's rule build set on it goes with the engine (the old Lua path reads its own)
     bot:setLocalVar('SQUAD_PACT_RULES', 0)
     bot:setLocalVar('SQUAD_SATA_MANAGED', 0)
+    -- (Gambits-only plan) its pet and weapon skills go back to bots_pets.lua and bots_hunt.lua
+    bot:setLocalVar('SQUAD_HAS_SET', 0)
+    bot:setLocalVar('SQUAD_PET_BYRULES', 0)
+    bot:setLocalVar('SQUAD_PET_RULES', 0)
+    bot:setLocalVar('SQUAD_WS_BYRULES', 0)
+    bot:setLocalVar('SQUAD_WS_RULES', 0)
     if type(bot.getGambitsEnabled) == 'function' and bot:getGambitsEnabled() then
         bot:setGambitsEnabled(false)
     end

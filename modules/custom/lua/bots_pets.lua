@@ -174,6 +174,25 @@ local function automatonReady(bot)
             bot:setPetName(xi.petType.AUTOMATON, xi.petName.MK_IV)
         end
 
+        -- (unified gambits) an animator in the ranged slot: the game refuses a maneuver without one (automaton.lua
+        -- onManeuverCheck). The job quest gives a player its Animator; a bot unlocks the job without the quest, so it is given
+        -- one, once ([Bot]Animator: a bot that sells it gets no second one), and wears it whenever the slot has no animator
+        -- (sub skill 10 / 11; the fishing rod comes off for it)
+        local subSkill = bot:getWeaponSubSkillType(xi.slot.RANGED)
+        if subSkill ~= 10 and subSkill ~= 11 then
+            if
+                not bot:hasItem(xi.item.ANIMATOR, xi.inv.INVENTORY) and
+                bot:getCharVar('[Bot]Animator') == 0
+            then
+                bot:setCharVar('[Bot]Animator', 1)
+                bot:addItem(xi.item.ANIMATOR)
+            end
+
+            if bot:hasItem(xi.item.ANIMATOR, xi.inv.INVENTORY) then
+                bot:equipItem(xi.item.ANIMATOR, xi.inv.INVENTORY, xi.slot.RANGED)
+            end
+        end
+
         local build = bot:getCharVar('[Bot]Puppet')
         if build == 0 then
             build = math.random(1, #FRAMES) * 10 + math.random(1, #HEADS)
@@ -200,8 +219,122 @@ local function automatonReady(bot)
     end)
 end
 
+-- (Gambits-only plan, unified gambits) which avatar a Summoner bot calls: the one a rule names, else the one the enemy is
+-- weakest to, else one for its level: the squad Summoner's own choice (squad_summoner.lua S.allowed, S.bestFor), so a bot
+-- and a mate on the same Rule Set call the same avatar. Returns the pet id and the avatar's name, or nil.
+local function avatarFor(bot, which, target)
+    -- (spells from scrolls on) has(name): the bot won the pact with that avatar; nil = every avatar its level allows (the
+    -- same shape as the squad's xi.squad.avatarHas)
+    local lvl, has = bot:getMainLvl(), nil
+    if
+        xi.bots and
+        xi.bots.scrollsOn and
+        xi.bots.scrollsOn() and
+        xi.magic and
+        type(xi.magic.spell) == 'table'
+    then
+        has = function(name)
+            local sid = xi.magic.spell[name]
+            return sid ~= nil and bot:hasSpell(sid)
+        end
+    end
+
+    local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
+    if okS and type(S) == 'table' and type(S.allowed) == 'function' then
+        if which ~= nil then
+            if not S.allowed(which, lvl, has) then
+                return nil
+            end
+
+            return xi.petId[which], which
+        end
+
+        local best = (target ~= nil and target:isAlive()) and S.bestFor(target, lvl, has) or nil
+        if best ~= nil and xi.petId[best] ~= nil then
+            return xi.petId[best], best
+        end
+    end
+
+    local petId = data.avatarFor(lvl, has)
+    return petId, data.avatarName(petId)
+end
+
+-- calls its pet now (which: the jug pet or avatar a rule names; target: the enemy, for a Summoner's choice). A Summoner pays
+-- the summon's MP, as a squad Summoner does (squad_summoner.lua S.summon). Returns true when the pet came out; false and a
+-- wait in seconds when it could not (nil: try again soon).
+-- byRule: a Rule Set's Call (2026-12-09 test: a Titan rule waited minutes for MP) - as for a squad Summoner, only the
+-- summon's own MP is needed then; the bot's own choice to call keeps SUMMON_MPP in reserve
+local function callPet(bot, which, target, byRule)
+    local job, lvl = bot:getMainJob(), bot:getMainLvl()
+    local petId, cost
+    if job == DRG then
+        petId = xi.petId and xi.petId.WYVERN
+    elseif job == BST then
+        -- (a named jug pet that needs a higher level: no pet, as for a mate)
+        petId = data.jugFor(lvl)
+        if which ~= nil then
+            petId = data.jugByName(which, lvl)
+        end
+    elseif job == SMN then
+        if bot:getMaxMP() == 0 or (not byRule and bot:getMPP() < SUMMON_MPP) then
+            return false
+        end
+
+        local name
+        petId, name = avatarFor(bot, which, target)
+        local okC, mp = pcall(function()
+            return GetSpell(xi.magic.spell[name]):getMPCost()
+        end)
+
+        cost = okC and tonumber(mp) or 0
+        if bot:getMP() < cost then
+            return false
+        end
+    elseif job == PUP then
+        if not automatonReady(bot) then
+            return false, 3600
+        end
+
+        petId = xi.petId and xi.petId.AUTOMATON
+    end
+
+    if not petId then
+        return false
+    end
+
+    local ok, err = pcall(function()
+        bot:spawnPet(petId)
+    end)
+    if not ok then
+        print(string.format('[bots] %s could not call its pet (%s): %s', bot:getName(), tostring(petId), tostring(err)))
+        return false, 3600
+    end
+
+    if cost ~= nil and cost > 0 then
+        bot:delMP(cost)
+    end
+
+    return petOf(bot) ~= nil
+end
+
+-- (Gambits-only plan: pet behaviour wholly in Gambits) true while the engine runs this bot with a Rule Set that decides its
+-- pet, as squad.lua decides for a mate: a Beastmaster, Dragoon or Puppetmaster with any set (SQUAD_PET_BYRULES, also when
+-- the set holds no pet command: then it has no pet), a Summoner whose set holds pet commands (squad_summoner.lua
+-- petByRules). Then this file calls, sends and tends nothing by itself; the rules do it through Pets.command.
+function Pets.byRules(bot)
+    if not bot:getGambitsEnabled() or bot:getLocalVar('SQUAD_HAS_SET') ~= 1 then
+        return false
+    end
+
+    if bot:getMainJob() == SMN then
+        return bot:getLocalVar('SQUAD_PET_RULES') > 0
+    end
+
+    return bot:getLocalVar('SQUAD_PET_BYRULES') == 1
+end
+
 -- calls its pet when it has none (st: the table the fight keeps its timers in)
-function Pets.ensure(bot, st)
+function Pets.ensure(bot, st, target)
     if not data or not Pets.hasPetJob(bot) or bot:isDead() or petOf(bot) then
         return
     end
@@ -213,45 +346,140 @@ function Pets.ensure(bot, st)
 
     st.petNext = t + RETRY
     st.petTarget = nil
-    local job, lvl = bot:getMainJob(), bot:getMainLvl()
-    local petId
-    if job == DRG then
-        petId = xi.petId and xi.petId.WYVERN
-    elseif job == BST then
-        petId = data.jugFor(lvl)
-    elseif job == SMN then
-        if bot:getMaxMP() == 0 or bot:getMPP() < SUMMON_MPP then
-            return
-        end
+    local _, wait = callPet(bot, nil, target)
+    if wait ~= nil then
+        st.petNext = t + wait
+    end
+end
 
-        if xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn() and xi.magic and type(xi.magic.spell) == 'table' then
-            petId = data.avatarFor(lvl, function(name) -- (only the avatars it won a pact with)
-                local sid = xi.magic.spell[name]
-                return sid ~= nil and bot:hasSpell(sid)
-            end)
-        else
-            petId = data.avatarFor(lvl)
-        end
-    elseif job == PUP then
-        if not automatonReady(bot) then
-            st.petNext = t + 3600
-            return
-        end
-
-        petId = xi.petId and xi.petId.AUTOMATON
+-- the next maneuver a Puppetmaster bot wants: the one a rule names (1-8, squad_puppet.lua PU.ELEMENTS), else the next one
+-- missing from the squad preset of its frame (PU.PRESETS: a Valoredge bot keeps Fire, Thunder, Wind up as a melee mate does)
+local function nextManeuver(bot, puppet, element)
+    if element ~= nil then
+        return element
     end
 
-    if not petId then
-        return
+    local frame = string.lower(frameOf(bot))
+    for _, key in ipairs(puppet.PRESET_ORDER) do
+        local preset = puppet.PRESETS[key]
+        if preset.frame == frame then
+            local wanted, have = {}, {}
+            for i, name in ipairs(preset.maneuvers) do
+                for e, element2 in ipairs(puppet.ELEMENTS) do
+                    if element2 == name then
+                        wanted[i] = e
+                    end
+                end
+            end
+
+            for e, name in ipairs(puppet.ELEMENTS) do
+                have[e] = bot:countEffect(xi.effect[string.format('%s_MANEUVER', string.upper(name))])
+            end
+
+            return puppet.nextManeuver(wanted, have)
+        end
     end
 
-    local ok, err = pcall(function()
-        bot:spawnPet(petId)
-    end)
-    if not ok then
-        st.petNext = t + 3600
-        print(string.format('[bots] %s could not call its pet (%s): %s', bot:getName(), tostring(petId), tostring(err)))
+    return nil
+end
+
+-- (Gambits-only plan, unified gambits) a pet command rule of the bot's Rule Set (squad_pet_rule.lua for a squad mate): the
+-- engine asks through SQUAD_PET_REQUEST (gambits_member.lua). The same commands as a mate's, carried out the way this file
+-- handles a bot's pet. command: the engine's number (squad_pet_rule.lua P.split). Returns true when something was done.
+function Pets.command(bot, command)
+    if not data or not Pets.hasPetJob(bot) or bot:isDead() then
+        return false
     end
+
+    local petRule = require('modules/custom/lua/squad_pet_rule')
+    local commands = petRule.COMMANDS
+    local which
+    command, which = petRule.split(command)
+    local job, pet = bot:getMainJob(), petOf(bot)
+    local target = bot:getTarget()
+    if target ~= nil and not target:isAlive() then
+        target = nil
+    end
+
+    if command == commands.CALL then
+        return pet == nil and callPet(bot, which, target, true) == true
+    elseif command == commands.FIGHT then
+        if pet == nil or target == nil then
+            return false
+        end
+
+        local petTarget = pet:getTarget()
+        if petTarget ~= nil and petTarget:getID() == target:getID() then
+            return false
+        end
+
+        bot:petAttack(target)
+        return true
+    elseif command == commands.HEEL then
+        if pet == nil or pet:getTarget() == nil then
+            return false
+        end
+
+        bot:petRetreat()
+        return true
+    elseif command == commands.RELEASE then
+        if pet == nil then
+            return false
+        end
+
+        bot:despawnPet()
+        return true
+    elseif command == commands.REWARD then
+        -- (as a bot tends its pet without a rule: what Reward does)
+        if job ~= BST or pet == nil or pet:getHPP() == 0 or pet:getHPP() >= 100 then
+            return false
+        end
+
+        pet:addHP(math.floor(pet:getMaxHP() * 0.3))
+        return true
+    end
+
+    if job ~= PUP or pet == nil then
+        return false
+    end
+
+    -- Repair and the maneuvers: as for a squad Puppetmaster (squad_puppet.lua: Repair at level 15 restores PU.REPAIR_PART of
+    -- the automaton's HP; a maneuver is the real ability, not while Overloaded or with a high overload chance)
+    local puppet = rawget(_G, 'SQUAD_PUPPET')
+    if type(puppet) ~= 'table' then
+        return false
+    end
+
+    if command == commands.REPAIR then
+        if
+            bot:getMainLvl() < puppet.REPAIR_LEVEL or
+            pet:getHPP() == 0 or
+            pet:getHPP() >= 100
+        then
+            return false
+        end
+
+        pet:addHP(math.floor(pet:getMaxHP() * puppet.REPAIR_PART))
+        return true
+    elseif command == commands.MANEUVER then
+        local e = nextManeuver(bot, puppet, which)
+        if
+            e == nil or
+            bot:hasStatusEffect(xi.effect.OVERLOAD) or
+            bot:getOverloadChance(e - 1) > puppet.OVERLOAD_CAP
+        then
+            return false
+        end
+
+        local abilityId = puppet.maneuverAbility(e)
+        if bot:hasRecast(xi.recast.ABILITY, GetAbility(abilityId):getRecastID()) then
+            return false
+        end
+
+        return BotAbility(bot:getID(), abilityId, bot) == true
+    end
+
+    return false
 end
 
 -- one fighting turn: the pet is out, it goes for the target, and the job's own pet actions
@@ -260,7 +488,13 @@ function Pets.fight(bot, st, target)
         return
     end
 
-    Pets.ensure(bot, st)
+    -- (Gambits-only plan) its Rule Set decides the pet (Pets.byRules): nothing of its own here. With a set the built-in Rage
+    -- choice is gone too, as for a mate (squad.lua SQUAD_HAS_SET): the set's Blood Pact rules decide the pacts.
+    if Pets.byRules(bot) then
+        return
+    end
+
+    Pets.ensure(bot, st, target)
     local pet = petOf(bot)
     if not pet then
         return
@@ -279,7 +513,13 @@ function Pets.fight(bot, st, target)
     local job = bot:getMainJob()
     -- (2026-12-06) a Rule Set with Blood Pact rules decides the pacts (the engine asks through gambits_member.lua): one
     -- controller for the avatar, so no Rage pact of its own then
-    if job == SMN and bot:getLocalVar('SQUAD_PACT_RULES') == 0 and t >= (st.bpNext or 0) then
+    local hasSet = bot:getGambitsEnabled() and bot:getLocalVar('SQUAD_HAS_SET') == 1
+    if
+        job == SMN and
+        not hasSet and
+        bot:getLocalVar('SQUAD_PACT_RULES') == 0 and
+        t >= (st.bpNext or 0)
+    then
         st.bpNext = t + BP_EVERY
         local okId, pid = pcall(function()
             return pet:getPetID()
