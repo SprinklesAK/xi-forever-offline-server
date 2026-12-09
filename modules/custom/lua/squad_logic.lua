@@ -28,12 +28,10 @@ local L = SQUAD_LOGIC
 L.version = 1
 L.MAX_WORDS = 6 -- a chat line of more words than this is just chat
 
--- the words that mean "use your two-hour ability"
-L.TWO_HOUR_WORDS =
-{
-    ['2hr'] = true, ['2_hr'] = true, ['2hour'] = true, ['2_hour'] = true, ['two_hour'] = true, ['twohour'] = true,
-    ['1hr'] = true, ['1_hr'] = true, ['sp'] = true, ['sp1'] = true, ['sp_ability'] = true,
-}
+-- the words that mean "use your two-hour ability" (2026-12-09, one chat pipeline: one list for squad mates and bots, in
+-- squad_requests_data.lua)
+local D = require('modules/custom/lua/squad_requests_data')
+L.TWO_HOUR_WORDS = D.TWO_HOUR
 
 -- Brackets, colons and quotes are not part of a spell name ("{Utsusemi: Ichi}" -> "utsusemi ichi"); apostrophes disappear
 local SYMBOLS = { ['{'] = true, ['}'] = true, ['['] = true, [']'] = true, ['('] = true, [')'] = true, ['<'] = true, ['>'] = true, [':'] = true, [';'] = true, [','] = true, ['"'] = true }
@@ -175,6 +173,14 @@ function L.onChat(player, text, hadAutoTranslate)
     local mates = L.mates(player)
     if #mates == 0 then
         return
+    end
+
+    -- (2026-12-09, one chat pipeline) spell shorthand and tier digits, as the bots read them: "grav" is Gravity, "sg2" Sleepga II,
+    -- "dia 2" Dia II (squad_requests.lua R.spellWords)
+    if req ~= nil and req.spellWords ~= nil then
+        words = req.spellWords(D, words, function(word)
+            return SquadSpellIdByName(word) ~= nil
+        end)
     end
 
     -- Optional first word: "all" (everyone who can) or one squad mate's name

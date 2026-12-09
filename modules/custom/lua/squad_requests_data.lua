@@ -39,6 +39,16 @@ D.TIER = { i = 1, ['1'] = 1, ii = 2, ['2'] = 2, iii = 3, ['3'] = 3, iv = 4, ['4'
 -- "rr2" Reraise II (R.tokens splits them; "cure4" or "raise2" too). Alone these letters are no request word: a lone "c"
 -- is not Cure.
 D.SHORT_TIERED = { c = 'cure', cg = 'curaga', r = 'raise', rr = 'reraise' }
+-- (2026-12-09, shorthand for spells on the enemy) a word for a spell's own name, read by squad mates (squad_logic.lua) and
+-- bots (bots.lua) alike through squad_requests.lua R.spellWords: "grav" is Gravity, "sg2" Sleepga II. A spell name with a
+-- tier digit needs no entry here ("slow2", "dia 2", "bio2" are Slow II, Dia II, Bio II).
+D.SPELL_WORDS = { grav = 'gravity', sg = 'sleepga', lulla = 'foe lullaby', horde = 'horde lullaby' }
+-- the words that mean "use your two-hour ability", joined by '_' ("two hour" is two_hour); squad mates and bots
+D.TWO_HOUR = {}
+for _, w in ipairs({ '2hr', '2_hr', '2hour', '2_hour', 'two_hour', 'twohour', '1hr', '1_hr', 'sp', 'sp1', 'sp_ability', 'hr', 'one_hour' }) do
+    D.TWO_HOUR[w] = true
+end
+
 
 D.NEED_HP = 90 -- Cure is only cast on someone below this many percent
 -- the hit points a tier of Cure gives back, about (the smallest tier that covers what is missing is the one cast)

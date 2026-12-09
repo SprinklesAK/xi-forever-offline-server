@@ -590,6 +590,87 @@ function R.tokens(text, d)
     return out
 end
 
+-- (2026-12-09, one chat pipeline) the words of a line read as a spell's own name, for squad mates (squad_logic.lua, the
+-- plain spell path) and bots (bots.lua) alike: a word of D.SPELL_WORDS is the spell it stands for ("grav" -> "gravity",
+-- "lulla" -> "foe lullaby"), and a tier digit is the tier's numeral, either on its own after a word ("dia 2" -> "dia ii") or
+-- on a spell word ("sg2" -> "sleepga ii", "slow2" -> "slow ii"; known(word) says whether a word is a spell's name). Tier 1 is
+-- the plain spell ("dia 1" -> "dia"). Every other word is kept as it is.
+local numerals = { '', 'ii', 'iii', 'iv', 'v', 'vi' }
+
+function R.spellWords(d, words, known)
+    local short = (d ~= nil and d.SPELL_WORDS) or {}
+    local out = {}
+    local function put(word, digit)
+        for w in tostring(short[word or ''] or word or ''):gmatch('%S+') do
+            out[#out + 1] = w
+        end
+
+        if digit ~= nil and numerals[digit] ~= '' then
+            out[#out + 1] = numerals[digit]
+        end
+    end
+
+    for _, word in ipairs(words or {}) do
+        local letters, digit = word:match('^(%a+)(%d)$')
+        local tier = tonumber(digit or word:match('^(%d)$'))
+        if
+            letters ~= nil and
+            numerals[tier] ~= nil and
+            (short[letters] ~= nil or (known ~= nil and known(letters)))
+        then
+            put(letters, tier)
+        elseif
+            letters == nil and
+            tier ~= nil and
+            numerals[tier] ~= nil and
+            #out > 0
+        then
+            put(nil, tier)
+        else
+            put(word)
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-09, one chat pipeline) the monster a spell or ability for the enemy that was asked in party chat goes on, aimed as
+-- the squad mates aim it (squad.cpp trySquadCast): your battle target, else the caster's, else the monster you have
+-- targeted (the game's <t>). nil when there is none. Used for members run from Lua (bots).
+function R.foe(player, caster)
+    local picks =
+    {
+        function()
+            return player:getTarget()
+        end,
+
+        function()
+            return caster:getTarget()
+        end,
+
+        function()
+            return player:getCursorTarget()
+        end,
+    }
+
+    for _, pick in ipairs(picks) do
+        local ok, foe = pcall(function()
+            local t = pick()
+            if t ~= nil and t:getObjType() == xi.objType.MOB and t:isAlive() then
+                return t
+            end
+
+            return nil
+        end)
+
+        if ok and foe ~= nil then
+            return foe
+        end
+    end
+
+    return nil
+end
+
 -- phrase -> { keys = {...}, implicit = bool }, built again when the data module is a new table (a hot reload)
 local function index(d)
     if R.indexOf == d and R.index ~= nil then
