@@ -3485,18 +3485,18 @@ end
 -- the parser finds no request (the line is read as before: a spell or ability by its full name).
 local function squadParserLines(player, text)
     -- (squad_requests.lua is loaded by the module loader as the global SQUAD_REQ; a second require of it fails)
-    local SR = rawget(_G, 'SQUAD_REQ')
+    local requests = rawget(_G, 'SQUAD_REQ')
     local okD, d = pcall(require, 'modules/custom/lua/squad_requests_data')
     if
         not okD or
-        type(SR) ~= 'table' or
-        type(SR.parse) ~= 'function' or
+        type(requests) ~= 'table' or
+        type(requests.parse) ~= 'function' or
         type(d) ~= 'table'
     then
         return nil
     end
 
-    if type(SR.on) == 'function' and not SR.on(player) then
+    if type(requests.on) == 'function' and not requests.on(player) then
         return nil
     end
 
@@ -3522,7 +3522,7 @@ local function squadParserLines(player, text)
             return bots[word]
         end,
     }
-    local intent = SR.parse(d, text, env)
+    local intent = requests.parse(d, text, env)
     if intent == nil then
         return nil
     end
