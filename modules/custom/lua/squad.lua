@@ -576,6 +576,13 @@ do
 
         -- (chosen once per summoned mate; pet ids here are never 0)
         local chosen = mob:getLocalVar('SQUAD_PET_PICK')
+        -- (2026-12-09, live test) a pick made for another job is dropped: a bot keeps its local vars through a job change,
+        -- and a former Summoner's avatar came out as a Beastmaster's pet
+        local pickIsAvatar = chosen ~= 0 and petsData.avatarName(chosen) ~= nil
+        if chosen ~= 0 and pickIsAvatar ~= (job == jobIds.SMN) then
+            chosen = 0
+        end
+
         if chosen == 0 then
             local lvl = mob:getMainLvl()
             local okPick, picked = pcall(function()
