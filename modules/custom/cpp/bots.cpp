@@ -42,6 +42,7 @@
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
 #include "map/autotranslate.h"
+#include "map/ai/helpers/squad_spacing.h"
 #include "map/ai/states/magic_state.h"
 #include "map/entities/char_entity.h"
 #include "map/entities/mob_entity.h"
@@ -595,7 +596,53 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
         reserved.z += otherBot->combatOffset.z;
         occupied.push_back(reserved);
     });
+    // (2026-12-09, unification phase 4c) the squad mates of the party too: where each stands and where a walking one is headed
+    // (squad_spacing.h TrustSpots), so a bot's combat and follow slots are never on a mate
+    const auto mates = squad::spacing::TrustSpots(PChar);
+    occupied.insert(occupied.end(), mates.begin(), mates.end());
     return occupied;
+}
+
+// (2026-12-09, unification phase 4c) where a bot is headed or holds a reservation, for the party's spacing service
+// (squad_spacing.h PendingSpot: a squad mate's declump and the other choices count it): its combat or follow slot, else the end
+// of its walk. The same claims combatOccupants reads for the other bots.
+auto botPendingSpot(const CBattleEntity* PBody) -> std::optional<position_t>
+{
+    Bot* b = PBody ? botOf(PBody->id) : nullptr;
+    if (!b || !b->online || b->zoning)
+    {
+        return std::nullopt;
+    }
+
+    if (b->combatReserved)
+    {
+        if (b->combatManual)
+        {
+            return b->combatGoal;
+        }
+
+        const CBaseEntity* target = PBody->GetEntity(b->followTarg);
+        if (target && target->id == b->followId)
+        {
+            position_t reserved = target->loc.p;
+            reserved.x += b->combatOffset.x;
+            reserved.y += b->combatOffset.y;
+            reserved.z += b->combatOffset.z;
+            return reserved;
+        }
+    }
+
+    if (b->followReserved && b->followId != 0)
+    {
+        return b->followGoal;
+    }
+
+    if (!b->path.empty())
+    {
+        return b->path.back();
+    }
+
+    return std::nullopt;
 }
 
 // Explicit ability/camp destinations use the same claims as normal following.
@@ -1833,6 +1880,9 @@ class BotsModule : public CPPModule
 {
     void OnInit() override
     {
+        // (2026-12-09, unification phase 4c) the party's spacing service learns where bots are headed (botPendingSpot)
+        squad::spacing::SetPendingSource(botPendingSpot);
+
         // Sessions of an earlier server run are gone: clear their rows so /sea does not list ghosts
         db::preparedStmt("DELETE FROM accounts_sessions WHERE accid >= ?", BotAccBase);
         // The one-off migration of first-version bot ids is retired: it rewrote every table holding a charid,

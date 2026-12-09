@@ -32,6 +32,7 @@
 #include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
 #include "ai/helpers/squad_position.h"
 #include "ai/helpers/squad_ring.h"
+#include "ai/helpers/squad_spacing.h" // (2026-12-09) one spacing service for mates and bots
 #include "ai/helpers/squad_spell_target.h" // (2026-12-04) an enemy-only spell goes to the enemy
 #include "ai/helpers/squad_threat.h"
 #include "ai/helpers/trust_cast_gate.h"
@@ -89,7 +90,6 @@ enum TRUST_MOVEMENT_TYPE : int8
 // A mate with SQUAD_PULL_PHASE 1 runs out to SQUAD_PULL_TARGET (a mob's targid) and engages it; once the mob is
 // engaged (2) it runs back to camp, and at camp the phase goes back to 0 and the fight is on.
 // The camp position is in SQUAD_CAMP_X / _Y / _Z, as yalms * 100 + 10000000 (local vars are unsigned).
-constexpr float CampHoldRadius  = 2.5f;
 constexpr float CampLeash       = 30.0f;
 
 auto campOf(const CBaseEntity* PTrust, position_t& camp) -> bool
@@ -713,11 +713,12 @@ auto CTrustController::DoNonCombatTick(const timer::time_point tick) -> Task<voi
 
     float currentDistance = distance(PTrust->loc.p, PFollowTarget->loc.p);
 
-    // Simple declump so non-combat trusts don't stack on each other.
-    for (auto* POtherTrust : PMaster->PTrusts)
+    // Simple declump so non-combat trusts don't stack on each other. (2026-12-09, unification phase 4c) nor on a bot of the party:
+    // every companion of the party (squad_spacing.h), the trusts in the same order as before
+    for (auto* POtherTrust : squad::spacing::Companions(PTrust))
     {
         if (POtherTrust != PTrust &&
-            distance(POtherTrust->loc.p, PTrust->loc.p) < 1.0f &&
+            distance(POtherTrust->loc.p, PTrust->loc.p) < squad::spacing::NonCombatGap &&
             !PTrust->PAI->PathFind->IsFollowingPath())
         {
             // Sidestep the trust we are stacked on, with odd/even party slots taking opposite sides.
@@ -1096,9 +1097,10 @@ void CTrustController::RingHold(CCharEntity* PMaster)
     }
     else
     {
-        const auto  count  = static_cast<uint8>(std::min<std::size_t>(PMaster->PTrusts.size(), 255));
+        // (2026-12-09, unification phase 4c) the slot among every companion of the party, bots too (squad_spacing.h)
+        const auto  slot   = squad::spacing::SlotOf(POwner);
         const float radius = squad::ring::Radius(POwner->GetLocalVar("SQUAD_RING_R"));
-        spot               = nearPosition(centre, radius, squad::ring::Offset(GetPartyPosition(), count));
+        spot               = nearPosition(centre, radius, squad::ring::Offset(slot.index, slot.count));
     }
 
     if (!POwner->PAI->PathFind->ValidPosition(spot))
@@ -1136,10 +1138,9 @@ void CTrustController::RingHold(CCharEntity* PMaster)
 
 void CTrustController::CampHold(const position_t& camp)
 {
-    const float angle = static_cast<float>(GetPartyPosition()) * 2.0f * 3.14159265f / 5.0f;
-    position_t  spot  = camp;
-    spot.x            = camp.x + CampHoldRadius * std::cos(angle);
-    spot.z            = camp.z + CampHoldRadius * std::sin(angle);
+    // (2026-12-09, unification phase 4c) the party's camp spots (squad_spacing.h CampSpot): a bot of the party holds one of the
+    // same five spots, so a mate and a bot never share one. With squad mates alone: the spot it had.
+    position_t spot = squad::spacing::CampSpot(POwner, camp);
     if (!POwner->PAI->PathFind->ValidPosition(spot))
     {
         spot = camp;
@@ -1439,45 +1440,9 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         return false;
     }
 
-    // (2026-12-03, Discord Phenomffxi) With you: a spot next to the player, whatever the enemy does (the thief logic and an
-    // enemy on this mate are handled as for the other choices: the caller and the next lines)
-    if (POwner->GetLocalVar("SQUAD_POSITION") == sp::WithYou)
-    {
-        int index = 0;
-        for (auto* PMate : PMaster->PTrusts)
-        {
-            if (PMate == POwner)
-            {
-                break;
-            }
-            index += (PMate != nullptr && PMate->GetLocalVar("SQUAD_POSITION") == sp::WithYou) ? 1 : 0;
-        }
-
-        const auto spot = sp::WithYouSpot(PMaster->loc.p.x, PMaster->loc.p.z, rotationToRadian(PMaster->loc.p.rotation), index);
-        m_PositionPlaced = true;
-        POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateWithYou);
-
-        const auto   nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
-        const uint32 last   = POwner->GetLocalVar("SQUAD_POS_AT");
-        const float  since  = last == 0 ? 1000.0f : static_cast<float>(nowSec - last);
-        const float  away   = sp::Distance({ POwner->loc.p.x, POwner->loc.p.z }, { spot.x, spot.z });
-        if (sp::ShouldMove(away, sp::WithYouSlack, since))
-        {
-            position_t goal = PMaster->loc.p;
-            goal.x          = spot.x;
-            goal.z          = spot.z;
-            POwner->SetLocalVar("SQUAD_POS_AT", nowSec);
-            if (!POwner->PAI->PathFind->PathTo(goal, PATHFLAG_RUN))
-            {
-                POwner->PAI->PathFind->StepToOnMesh(goal, true);
-            }
-        }
-
-        return true;
-    }
-
     // (2026-12-04, Discord Jaymz) the enemy is on this Behind / TA partner mate: it stands still within reach (no usual
     // melee closing, no declump), and takes its spot again once the hate moves on (squad_position.h HoldsWhileHated)
+    if (POwner->GetLocalVar("SQUAD_POSITION") != sp::WithYou)
     {
         const float distToEnemy = distance(POwner->loc.p, PTarget->loc.p);
         const float reach       = melee ? POwner->GetMeleeRange(PTarget) : radius + sp::RangedSlack; // (a swing still lands)
@@ -1489,69 +1454,37 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         }
     }
 
-    const sp::Point enemy{ PTarget->loc.p.x, PTarget->loc.p.z };
-    const float     facing = rotationToRadian(PTarget->loc.p.rotation);
-    // (r3) the TA partner's spot: behind the enemy, turned towards the player (at most 60 degrees): always there in a fight
-    const sp::Point partnerSpot = sp::PartnerSpot(enemy, facing, { PMaster->loc.p.x, PMaster->loc.p.z }, sp::PartnerDistance);
-
-    // every mate of this master, in the master's order: who uses a position on this enemy, and of which kind
-    std::vector<sp::Peer> peers;
-    peers.reserve(PMaster->PTrusts.size());
-    for (auto* PMate : PMaster->PTrusts)
+    // (2026-12-09, unification phase 4c) the spot itself is the party's spacing service (squad_spacing.h ChosenSpot): the arc
+    // behind the enemy, the TA partner spot and With you count every companion of the party, bots too, so a mate and a bot
+    // with the same choice stand on different spots. With squad mates alone the spots are the ones they were.
+    const auto chosen = squad::spacing::ChosenSpot(PMaster, POwner, PTarget, melee, radius);
+    POwner->SetLocalVar("SQUAD_POS_STATE", static_cast<uint32>(chosen.state));
+    if (!chosen.spot.has_value())
     {
-        if (PMate == nullptr)
-        {
-            continue;
-        }
-        const int16 dist     = PMate->getMobMod(xi::MobMod::TrustDistance);
-        const bool  fighting = PMate->isAlive() && PMate->GetBattleTarget() == PTarget && dist != TRUST_MOVEMENT_TYPE::NO_MOVE &&
-                              dist != TRUST_MOVEMENT_TYPE::NON_COMBAT;
-        peers.push_back({
-            .self     = PMate == POwner,
-            .mode     = static_cast<int>(PMate->GetLocalVar("SQUAD_POSITION")),
-            .melee    = dist == TRUST_MOVEMENT_TYPE::MELEE,
-            .usable   = fighting && PTarget->GetBattleTarget() != PMate,
-            .fighting = fighting,
-        });
-    }
-
-    const auto place = sp::Place(peers, true);
-    if (!place.positioned)
-    {
-        // (its usual place: the enemy is on this mate, or it is not fighting this enemy) - said by !squad position
-        POwner->SetLocalVar("SQUAD_POS_STATE", PTarget->GetBattleTarget() == POwner ? sp::StateEnemyOnIt : sp::StateOtherFoe);
-        return false;
-    }
-
-    // the melee arc keeps off the TA partner's line while a TA partner fights the enemy, so only the partner is in line for
-    // the player's Trick Attack (the partner may be away for a moment, e.g. while the enemy is on it)
-    const std::optional<float> avoid = (melee && place.lineReserved) ? std::optional<float>(sp::OffsetOf(enemy, facing, partnerSpot)) : std::nullopt;
-    const sp::Point            spot  = place.partner ? partnerSpot : sp::BehindSpot(enemy, facing, radius, sp::ArcOffsetAvoiding(place.arcIndex, avoid));
-
-    // a caster or ranged mate keeps the enemy's target (usually the tank) within reach of a heal; else its usual place
-    if (!melee)
-    {
-        const CBattleEntity* PTank = PTarget->GetBattleTarget();
-        if (PTank != nullptr && sp::Distance(spot, { PTank->loc.p.x, PTank->loc.p.z }) > sp::TankReach)
-        {
-            POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateTankTooFar);
-            return false;
-        }
+        return false; // (its usual place: the enemy is on it, it fights another enemy, or the tank would be out of a heal's reach)
     }
 
     m_PositionPlaced = true;
-    POwner->SetLocalVar("SQUAD_POS_STATE", place.partner ? sp::StatePartner : sp::StateArc);
-    POwner->SetLocalVar("SQUAD_POS_ARC", place.partner ? 0 : static_cast<uint32>(place.arcIndex + 1));
+    if (chosen.state != sp::StateWithYou)
+    {
+        POwner->SetLocalVar("SQUAD_POS_ARC", chosen.arc);
+    }
 
     const auto   nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
     const uint32 last   = POwner->GetLocalVar("SQUAD_POS_AT");
-    const float  since  = last == 0 ? 1000.0f : static_cast<float>(nowSec - last);
-    const float  away   = sp::Distance({ POwner->loc.p.x, POwner->loc.p.z }, spot);
-    if (sp::ShouldMove(away, melee ? sp::MeleeSlack : sp::RangedSlack, since))
+    const float  since  = [&]
     {
-        position_t goal = PTarget->loc.p; // (the enemy's height: the path finds the floor)
-        goal.x          = spot.x;
-        goal.z          = spot.z;
+        if (last == 0)
+        {
+            return 1000.0f;
+        }
+
+        return static_cast<float>(nowSec - last);
+    }();
+    const position_t& goal = chosen.spot.value();
+    const float       away = sp::Distance({ POwner->loc.p.x, POwner->loc.p.z }, { goal.x, goal.z });
+    if (sp::ShouldMove(away, chosen.slack, since))
+    {
         POwner->SetLocalVar("SQUAD_POS_AT", nowSec);
         // (only the path here: the FollowPath at the end of the combat tick takes the step, as for the thief's flank)
         if (!POwner->PAI->PathFind->PathTo(goal, PATHFLAG_RUN))
@@ -1628,8 +1561,11 @@ void CTrustController::Declump(const CCharEntity* PMaster, const CBattleEntity* 
         return;
     }
 
+    // (2026-12-09, unification phase 4c) every companion of the party, bots too (squad_spacing.h): the party's characters come
+    // first, so a mate standing in a bot steps aside, while the bot's own slot (bots.cpp) keeps clear of the mates. With squad
+    // mates alone: the trusts in the same order as before.
     bool seenSelf = false;
-    for (const auto* POtherTrust : PMaster->PTrusts)
+    for (const auto* POtherTrust : squad::spacing::Companions(POwner))
     {
         if (POtherTrust == POwner)
         {
@@ -1637,15 +1573,15 @@ void CTrustController::Declump(const CCharEntity* PMaster, const CBattleEntity* 
             continue;
         }
 
-        // (2026-12-09, audit bug 6) as every other trust loop here: an empty slot, or a trust being taken down, is passed over
-        if (POtherTrust == nullptr || POtherTrust->PAI == nullptr || POtherTrust->PAI->PathFind == nullptr)
+        // (2026-12-09, audit bug 6) as every other trust loop here: a trust being taken down is passed over
+        if (POtherTrust->PAI == nullptr)
         {
             continue;
         }
 
-        if (seenSelf || POtherTrust->PAI->PathFind->IsFollowingPath() || distance(POtherTrust->loc.p, POwner->loc.p) >= 1.5f)
+        if (seenSelf || squad::spacing::Walking(POtherTrust) || distance(POtherTrust->loc.p, POwner->loc.p) >= squad::spacing::CombatGap)
         {
-            continue; // (a mate called after us steps aside, not us)
+            continue; // (a member called after us steps aside, not us)
         }
 
         POwner->SetLocalVar("DECLUMP_AT", nowSec);
