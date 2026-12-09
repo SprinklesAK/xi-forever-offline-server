@@ -3253,6 +3253,7 @@ local function requestEnd(casterId)
 end
 
 local REQUEST_REACH = 18
+local requestRecastWaits = 16 -- (half seconds: how long a request waits for its spell's recast before it says not ready)
 local requestFoeStand = 14 -- (a spell for the enemy: the bot walks in this close to the monster, not into melee)
 -- (the effect that proves a cast landed, so a cast cut short is tried again: squad_requests.lua R.landingEffect, one table
 -- for squad mates and bots)
@@ -3373,11 +3374,24 @@ local function requestRun(run)
         requestLog('%s by %s on %s did not land: again', run.spellName, caster:getName(), m:getName())
     end
 
-    -- (the spell's recast before the next cast of it)
+    -- (the spell's recast before the next cast of it: a short one is waited out, as Protect's between the members of "protect
+    -- all"; 2026-12-09, live test: a Stoneskin asked 25 s before its recast ended kept the bot, and every request behind it,
+    -- waiting that long without a word: now it says it is not ready, as a squad mate does)
     if caster:hasRecast(xi.recast.MAGIC, run.spellId) then
+        run.recastWaits = (run.recastWaits or 0) + 1
+        if run.recastWaits > requestRecastWaits then
+            run.recastWaits = 0
+            requestLog('%s by %s on %s: still on its recast, skipped', run.spellName, caster:getName(), m:getName())
+            chat(caster, 4, string.format('%s is not ready yet', run.spellName))
+            stepTo(200, run.index + 1, 0)
+            return
+        end
+
         stepTo(500, run.index, run.tries)
         return
     end
+
+    run.recastWaits = 0
 
     local d = caster:checkDistance(m)
     if d > REQUEST_REACH then
