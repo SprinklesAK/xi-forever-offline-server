@@ -997,6 +997,8 @@ void stepMovement(Bot* b, float dt)
 // (2026-12-09, unification phase 4) what the gambit engine asks of a walking bot (gambit_char_controller.cpp CharHost: IsFollowingPath,
 // OutOfPlace), on the bot's local vars: GAMBIT_WALK_LEFT = yalms * 100 + 1 still to walk (0 standing), GAMBIT_WALK_MOB = 1 while it
 // closes on a monster. Written only when it walks or just stopped.
+constexpr float MeleeSpotYalms = 5.0f; // (publishWalk: a spot this close to the bot's monster is a melee spot)
+
 void publishWalk(Bot* b)
 {
     const bool walking = b->online && !b->zoning && !b->path.empty() && b->pathIdx < b->path.size();
@@ -1024,6 +1026,14 @@ void publishWalk(Bot* b)
             {
                 mob = 1;
             }
+        }
+
+        // (a walk that ends next to its own monster, as a thief's flank or Trick Attack spot, is a melee member at its place too:
+        // a squad mate flanking is never out of place either)
+        const CBattleEntity* PFoe = PChar->GetBattleTarget();
+        if (mob == 0 && PFoe && distance(b->path.back(), PFoe->loc.p) <= MeleeSpotYalms)
+        {
+            mob = 1;
         }
     }
 
