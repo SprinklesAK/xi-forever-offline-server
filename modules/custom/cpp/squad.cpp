@@ -1381,16 +1381,48 @@ auto toSquadMate(CLuaBaseEntity* mate) -> CTrustEntity*
     return dynamic_cast<CTrustEntity*>(mate->GetBaseEntity());
 }
 
-bool squadSpawnPet(CLuaBaseEntity* mate, const int petId)
+// (unified gambits, behaviour library) the body of a member the squad's pet code acts on: a squad mate (a trust), or a
+// character: a bot player of your party or you with !gambits on. The squad's Summoner, pet command and Puppetmaster code
+// (squad_summoner.lua, squad_pet_rule.lua, squad_puppet.lua) runs for all of them through the helpers below.
+auto toPetMember(CLuaBaseEntity* member) -> CBattleEntity*
 {
-    auto* PTrust = toSquadMate(mate);
-    if (PTrust == nullptr || PTrust->PPet != nullptr || petId < 0 || petId >= MAX_PETID)
+    if (member == nullptr || member->GetBaseEntity() == nullptr)
+    {
+        return nullptr;
+    }
+
+    auto* PEntity = member->GetBaseEntity();
+    if (PEntity->objtype != TYPE_TRUST && PEntity->objtype != TYPE_PC)
+    {
+        return nullptr;
+    }
+
+    return static_cast<CBattleEntity*>(PEntity);
+}
+
+auto squadSpawnPet(CLuaBaseEntity* mate, const int petId) -> bool
+{
+    auto* PMember = toPetMember(mate);
+    if (PMember == nullptr || PMember->PPet != nullptr || petId < 0 || petId >= MAX_PETID)
     {
         return false;
     }
 
-    petutils::SpawnPet(PTrust, static_cast<uint32>(petId), false);
-    return PTrust->PPet != nullptr;
+    // a character's automaton is the frame it has set (as CLuaBaseEntity::spawnPet does); a squad mate's is built from her
+    // own record (petutils::LoadPet)
+    const auto spawnId = [&]
+    {
+        auto* PChar = dynamic_cast<CCharEntity*>(PMember);
+        if (PChar != nullptr && petId == PETID_HARLEQUINFRAME)
+        {
+            return static_cast<uint32>(PETID_HARLEQUINFRAME) + static_cast<uint32>(PChar->getAutomatonFrame()) - 0x20;
+        }
+
+        return static_cast<uint32>(petId);
+    }();
+
+    petutils::SpawnPet(PMember, spawnId, false);
+    return PMember->PPet != nullptr;
 }
 
 // One squad mate leaves (the Squad window's per-mate Dismiss, !squad dismiss <slot>): the same as releasing a Trust
@@ -1536,27 +1568,27 @@ void squadSyncLevelled(CLuaBaseEntity* player, const std::string& name, const in
     }
 }
 
-bool squadHasPet(CLuaBaseEntity* mate)
+auto squadHasPet(CLuaBaseEntity* mate) -> bool
 {
-    const auto* PTrust = toSquadMate(mate);
-    return PTrust != nullptr && PTrust->PPet != nullptr && !PTrust->PPet->isDead();
+    const auto* PMember = toPetMember(mate);
+    return PMember != nullptr && PMember->PPet != nullptr && !PMember->PPet->isDead();
 }
 
 void squadPetAttack(CLuaBaseEntity* mate, CLuaBaseEntity* target)
 {
-    auto* PTrust = toSquadMate(mate);
-    if (PTrust == nullptr || PTrust->PPet == nullptr || PTrust->PPet->isDead() || target == nullptr)
+    auto* PMember = toPetMember(mate);
+    if (PMember == nullptr || PMember->PPet == nullptr || PMember->PPet->isDead() || target == nullptr)
     {
         return;
     }
 
     auto* PTarget = dynamic_cast<CBattleEntity*>(target->GetBaseEntity());
-    if (PTarget == nullptr || PTarget->isDead() || PTrust->PPet->PAI->IsEngaged())
+    if (PTarget == nullptr || PTarget->isDead() || PMember->PPet->PAI->IsEngaged())
     {
         return;
     }
 
-    petutils::AttackTarget(PTrust, PTarget);
+    petutils::AttackTarget(PMember, PTarget);
 }
 
 // ---- Spells ----
