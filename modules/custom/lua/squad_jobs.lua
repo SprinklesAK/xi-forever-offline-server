@@ -605,7 +605,8 @@ function J.applyRoles(mob, behaviourRole)
         return
     end
 
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    -- (the member layer: a mate's id, or the stand-in's member id for a bot or you)
+    local mateId = require('modules/custom/lua/squad_members').settingsId(master, mob)
     local stored = mateId ~= 0 and master:getCharVar(roleVar(mateId)) or 0
     if mateId ~= 0 then
         stored = J.behaviourRoleValue(stored, behaviourRole, mob:getMainJob())
@@ -637,22 +638,6 @@ function J.parseRoles(words)
     end
 
     return any and J.roleValue(mask) or nil
-end
-
--- the squad mate a chat argument names: its slot number (chat arguments are strings; findMate compares numbers), else
--- its name in any case - the same lookup as the other !squad commands (camp)
-function J.mateFor(squad, who, findMate)
-    local mate = findMate(squad, tonumber(who) or -1)
-    if mate == nil and who ~= nil then
-        local name = string.lower(tostring(who))
-        for _, m in ipairs(squad) do
-            if mate == nil and type(m.name) == 'string' and string.lower(m.name) == name then
-                mate = m
-            end
-        end
-    end
-
-    return mate
 end
 
 function J.partyRoleCommand(player, squad, who, role, h)
@@ -694,7 +679,14 @@ function J.partyRoleCommand(player, squad, who, role, h)
         return
     end
 
-    local mate = J.mateFor(squad, who, h.findMate)
+    -- (2026-12-09, the member layer) a mate by slot or name, a bot of your party by name or id (you: "me" above)
+    local mate = require('modules/custom/lua/squad_members').find(player, who)
+    if mate ~= nil and require('modules/custom/lua/squad_members').kindOf(mate) == 'me' then
+        J.setRole(player, nil, value)
+        say(player, string.format('You count as %s for your squad\'s Rule Sets now.', J.roleName(value)))
+        return
+    end
+
     if mate == nil then
         say(player, 'No squad mate ' .. tostring(who) .. ' (see !squad list).')
         say(player, J.PARTYROLE_USAGE)

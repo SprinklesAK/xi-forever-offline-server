@@ -43,7 +43,7 @@ local function chainTick(mob, boss, fighting, now)
     for _, m in pairs(boss:getPartyWithTrusts() or {}) do
         -- (unified gambits, 2026-12-06) an engine-run bot of the party closes too (bots.lua runs this wait for a bot opener)
         if
-            m:getID() ~= mob:getID() and (m:getObjType() == xi.objType.TRUST or m:getGambitsEnabled()) and m:isAlive()
+            m:getID() ~= mob:getID() and require('modules/custom/lua/squad_members').engineOn(m) and m:isAlive()
         then
             -- a closer: the automatic role 2, or (Gambits weapon skill settings, squad_ws.lua) a Custom mate that closes,
             -- ready from SQUAD_WSC_CLOSE_TP (1000 for Close and Open + Close, its own threshold for Independent)

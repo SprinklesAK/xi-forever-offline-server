@@ -283,7 +283,7 @@ function P.activeMates(player)
     local out = {}
     local ok, party = pcall(function() return player:getPartyWithTrusts() end)
     for _, member in pairs(ok and party or {}) do
-        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and
+        if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and -- (mates only) dialogue pack scenes between squad mates
             (type(xi.squad.mine) ~= 'function' or xi.squad.mine(player, member)) then
             out[#out + 1] = member
         end

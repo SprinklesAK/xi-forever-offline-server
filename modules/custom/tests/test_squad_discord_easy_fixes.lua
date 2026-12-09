@@ -48,7 +48,7 @@ do
     check(SQUAD_DELAY.secs(p, 7, BLM) == 6 and SQUAD_DELAY.chosen(p, 7), 'a delay set before this change (6, no marker): kept')
     p = player({ SQUAD_DELAY_7 = 1, SQUAD_DELAYSET_7 = 1 })
     check(SQUAD_DELAY.secs(p, 7, WAR) == 1, 'a chosen 1 s for a Warrior: 1')
-    check(src:find("SQUAD_DELAY.secs(delayMaster, mob:getLocalVar('SQUAD_ID'), mob:getMainJob()) * 1000", 1, true) ~= nil,
+    check(src:find("SQUAD_DELAY.secs(delayMaster, memberId, mob:getMainJob()) * 1000", 1, true) ~= nil,
         'the mate gets the delay through SQUAD_DELAY.secs when it is called')
     check(src:find("setCharVar('SQUAD_DELAYSET_' .. mate.id, 1)", 1, true) ~= nil, '!squad delay marks the choice')
     check(src:find("setCharVar('SQUAD_DELAYSET_' .. mate.id, 0)", 1, true) ~= nil, 'the mate reset clears the marker')

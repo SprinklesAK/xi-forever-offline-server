@@ -149,7 +149,7 @@ end
 -- them, the copy goes to 0 (the bag wins). deps (tests only) = { use = function(owner, mateId, itemId) }
 function I.spent(trust, itemId, n, deps)
     local owner  = trust:getMaster()
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a mate's bag items
     if owner == nil or mateId == 0 then
         return
     end
@@ -196,7 +196,7 @@ function I.refill(owner, trust, itemId)
         return
     end
 
-    local mateId = trust:getLocalVar('SQUAD_ID')
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a mate's bag items
     local have = bags.stock(owner, mateId) or {}
     local n = have[itemId] or 0
     trust:setLocalVar(I.PREFIX .. itemId, n)

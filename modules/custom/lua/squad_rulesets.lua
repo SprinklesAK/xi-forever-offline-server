@@ -1898,7 +1898,8 @@ end
 -- is missing): the built-in job rules then run, as before.
 function R.forMob(mob)
     local master = mob:getMaster()
-    local mateId = mob:getLocalVar('SQUAD_ID')
+    -- (the member layer: a mate's id, or the stand-in's member id for a bot or you)
+    local mateId = require('modules/custom/lua/squad_members').settingsId(master, mob)
     if master == nil or mateId == 0 then
         return nil
     end
@@ -1966,7 +1967,8 @@ function R.jobName(jobId)
 end
 
 -- ---------------------------------------------------------------- !squad ruleset [slot] [number|off]
--- deps: { say = fn(player, text), findMate = fn(squad, slot), jobNames = { [id] = 'WHM' } } from squad.lua
+-- deps: { say = fn(player, text), memberFor = fn() -> the member record slotArg names (squad_members.lua find: a mate, a bot
+-- of your party or you), jobNames = { [id] = 'WHM' } } from squad.lua
 function R.command(player, squad, slotArg, choiceArg, deps)
     local say = deps.say
     local store = R.load()
@@ -1988,7 +1990,7 @@ function R.command(player, squad, slotArg, choiceArg, deps)
         return
     end
 
-    local mate = deps.findMate(squad, tonumber(slotArg) or 0)
+    local mate = deps.memberFor()
     if mate == nil then
         say(player, 'No squad mate in that slot. Use !squad to list them.')
         return
