@@ -188,7 +188,10 @@ xi.bots.thiefTurn = function(bot, target, leader)
         local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader) or nil
         if spot == nil then
             thiefSpots[id] = nil
-            return false
+            -- (2026-12-09, unification phase 4c) no Sneak / Trick Attack spot right now: its chosen position (!squad position
+            -- behind | ta), as a squad mate's whenever its thief logic does not place it
+            local chosen = bot:getLocalVar('SQUAD_POSITION')
+            return (chosen == 1 or chosen == 2) and positionTurn(bot, leader, target, true)
         end
 
         thiefMove(bot, spot)
