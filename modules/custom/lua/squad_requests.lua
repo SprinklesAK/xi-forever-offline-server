@@ -546,7 +546,27 @@ local function data()
     return nil
 end
 
-function R.tokens(text)
+-- the one-word request words of the data, as a set (built again when the data module is a new table: a hot reload)
+local function wordSet(d)
+    if R.wordSetOf == d and R.wordSetCache ~= nil then
+        return R.wordSetCache
+    end
+
+    local set = {}
+    for _, fam in pairs(d.FAMILIES or {}) do
+        for _, w in ipairs(fam.words or {}) do
+            set[w] = true
+        end
+    end
+
+    R.wordSetCache, R.wordSetOf = set, d
+    return set
+end
+
+-- d (optional, the data): a word of letters with one tier digit is two words, the letters (D.SHORT_TIERED spells them out:
+-- "c" is "cure") and the digit: "c4" -> "cure 4", "raise2" -> "raise 2" (2026-12-09, shorthand). Only for those letters and
+-- the request words: "d2" stays the Warp II word.
+function R.tokens(text, d)
     if type(text) ~= 'string' then
         return {}
     end
@@ -554,7 +574,17 @@ function R.tokens(text)
     local lowered = text:lower():gsub("'", ''):gsub('[^%w]+', ' ')
     local out = {}
     for word in lowered:gmatch('%S+') do
-        out[#out + 1] = word
+        local letters, digit = word:match('^(%a+)(%d)$')
+        if
+            d ~= nil and
+            letters ~= nil and
+            ((d.SHORT_TIERED or {})[letters] ~= nil or wordSet(d)[letters])
+        then
+            out[#out + 1] = (d.SHORT_TIERED or {})[letters] or letters
+            out[#out + 1] = digit
+        else
+            out[#out + 1] = word
+        end
     end
 
     return out
@@ -603,7 +633,7 @@ function R.parse(d, text, env)
         return nil
     end
 
-    local toks = R.tokens(trimmed)
+    local toks = R.tokens(trimmed, d)
     if #toks == 0 or #toks > d.MAX_WORDS then
         return nil
     end

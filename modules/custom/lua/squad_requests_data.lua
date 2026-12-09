@@ -35,6 +35,10 @@ end
 D.ME = { me = true, myself = true, mine = true }
 D.GROUP = { all = true, everyone = true, everybody = true, us = true, party = true, team = true, squad = true, guys = true, group = true, both = true }
 D.TIER = { i = 1, ['1'] = 1, ii = 2, ['2'] = 2, iii = 3, ['3'] = 3, iv = 4, ['4'] = 4, v = 5, ['5'] = 5, vi = 6, ['6'] = 6 }
+-- (2026-12-09, shorthand used in FFXI parties) letters with a tier digit: "c4" is Cure IV, "r2" Raise II, "cg3" Curaga III,
+-- "rr2" Reraise II (R.tokens splits them; "cure4" or "raise2" too). Alone these letters are no request word: a lone "c"
+-- is not Cure.
+D.SHORT_TIERED = { c = 'cure', cg = 'curaga', r = 'raise', rr = 'reraise' }
 
 D.NEED_HP = 90 -- Cure is only cast on someone below this many percent
 -- the hit points a tier of Cure gives back, about (the smallest tier that covers what is missing is the one cast)
@@ -56,6 +60,7 @@ local BUFF_ROLES = { 5, 3 } -- RDM, WHM
 
 D.ORDER = {
     'sneak', 'invisible', 'deodorize', 'raise', 'haste', 'refresh', 'protect', 'shell', 'blink', 'stoneskin', 'phalanx', 'regen', 'aquaveil', 'cure',
+    'curaga',
     'poisona', 'paralyna', 'blindna', 'silena', 'stona', 'viruna', 'cursna', 'erase', 'teleport_holla', 'teleport_dem', 'teleport_mea',
     'teleport_yhoat', 'teleport_altep', 'teleport_vahzl', 'warp', 'escape', 'reraise', 'food',
 }
@@ -91,7 +96,8 @@ D.FAMILIES = {
     aquaveil = { name = 'Aquaveil', spells = { 'AQUAVEIL' }, effect = 'AQUAVEIL', kind = 'own', roles = { 5, 3, 20 }, words = { 'aquaveil', 'aqua veil' } },
     cure = {
         name = 'Cure', spells = tiers('CURE', 5), kind = 'target', scope = 'all', need = 'hp', roles = HEAL_ROLES, words = { 'cure', 'heal' },
-        phrases = { 'low hp', 'hurt', 'im hurt' },
+        -- (2026-12-09, shorthand) "zzz": asleep, wake me (a sleeping member is cured whatever its HP: squad_requests.lua noNeed)
+        phrases = { 'low hp', 'hurt', 'im hurt', 'zzz' },
     },
     poisona = {
         name = 'Poisona', spells = { 'POISONA' }, kind = 'target', scope = 'all', need = 'status', cures = { 'POISON' }, roles = HEAL_ROLES,
@@ -145,12 +151,16 @@ D.FAMILIES = {
     -- (2026-11-28, Discord) Reraise lands only on its caster, like Blink: "reraise" asks every mate that knows it to put it on
     -- herself (best tier first), "Ayame reraise" is Ayame only. "reraise me" gets the self-only answer. Before, it was always
     -- refused, so no mate ever cast it.
-    reraise = { name = 'Reraise', spells = tiers('RERAISE', 3), effect = 'RERAISE', kind = 'own', roles = { 3, 20 }, words = { 'reraise' } },
+    reraise = { name = 'Reraise', spells = tiers('RERAISE', 3), effect = 'RERAISE', kind = 'own', roles = { 3, 20 }, words = { 'reraise', 'rr' } },
+    -- (2026-12-09, shorthand) Curaga by its name or "cg" ("cg3": Curaga III)
+    curaga = { name = 'Curaga', spells = tiers('CURAGA', 5), kind = 'target', scope = 'all', need = 'hp', roles = HEAL_ROLES, words = { 'curaga', 'cg' } },
 }
 
 -- one word, several requests, one caster, one after the other
 D.BUNDLES = {
     stealth = { 'sneak', 'invisible' },
+    -- (2026-12-09, shorthand) "na": the -na for what ails you (each one is only cast for a status it cures)
+    na = { 'poisona', 'paralyna', 'blindna', 'silena', 'stona', 'viruna', 'cursna' },
     ['sneak invis'] = { 'sneak', 'invisible' },
     ['sneak invisible'] = { 'sneak', 'invisible' },
     ['invis sneak'] = { 'sneak', 'invisible' },
