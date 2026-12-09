@@ -33,6 +33,11 @@ party member, and every squad or Gambits feature has to work for all three unles
   - Reach and area sizes follow `SquadRules()` (`battleutils::PlaysBySquadRules`: mates and bots, never the player); the engine's
     own companion features (TP rule hold, request hold, reaction pass) run for every engine-run member.
   - A bot account is `battleutils::IsBotAccount`; never write 21000000.
+- A decision both controllers make lives once in C++ and bots.lua calls its binding: the area-buff step-in is
+  `gambits::stepin::Walker` (the controller supplies only the walk), and when to join a fight and which monster
+  (`!squad attack`, `!squad fighton`, the camp focus and fight radius, `!squad engage`, `!squad delay`) is
+  `squad_engage.h`, bound to Lua as `SquadOrderedTarget`, `SquadFightOnTarget`, `SquadCampFocus`, `SquadCampFightRadius`,
+  `SquadJoinsFight` and `SquadEngageDelayPassed`. Change the rule there, not in a copy.
 - A feature that is really for squad mates only (calling, gear, bags, ciphers, mounts) says so with the comment
   `(mates only)` on the line.
 - `modules/custom/tests/test_member_layer.lua` fails when a squad or Gambits file gains a trust-only lookup. Keep it green.

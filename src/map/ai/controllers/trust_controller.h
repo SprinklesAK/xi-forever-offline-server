@@ -152,6 +152,8 @@ private:
 
     // XI: Forever Offline (B9, 2026-11-27): a single-target spell asked for in party chat on someone out of its reach (a Raise
     // on a body), out of a fight: the mate walks in and casts (squad_cast_approach.h). One at a time.
+    // (2026-12-09, unification phase 4b) not part of gambits::stepin::Walker: its goal is a target, not the leader, its rules
+    // are squad_cast_approach.h's, and a bot answers a chat request in bots.lua (the request runner walks it there itself)
     SpellID           m_ApproachSpell = SpellID::None;
     EntityId          m_ApproachTarget{};
     timer::time_point m_ApproachSince;
