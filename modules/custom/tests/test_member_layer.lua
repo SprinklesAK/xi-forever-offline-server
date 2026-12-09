@@ -25,7 +25,7 @@ local PATTERNS =
 -- the most each file may have (2026-12-09, after the editor, roles and !idle moved to the member layer); squad_members.lua is the layer itself and not counted
 local BASELINE =
 {
-    ['gambits_squad.lua'] = 12, ['squad.lua'] = 131, ['squad_actions.lua'] = 5, ['squad_bag_gear.lua'] = 3,
+    ['squad.lua'] = 131, ['squad_actions.lua'] = 5, ['squad_bag_gear.lua'] = 3,
     ['squad_bag_items.lua'] = 2, ['squad_bags.lua'] = 2, ['squad_bard_walk.lua'] = 6, ['squad_chain.lua'] = 1,
     ['squad_ciphers.lua'] = 2, ['squad_item_rule.lua'] = 1, ['squad_jobs.lua'] = 2, ['squad_juice.lua'] = 4,
     ['squad_logic.lua'] = 2, ['squad_meals.lua'] = 5, ['squad_meds.lua'] = 2, ['squad_mount.lua'] = 4,

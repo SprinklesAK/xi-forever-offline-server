@@ -1072,7 +1072,7 @@ local function part(player, token, seqText, totalText, data, stream)
 end
 
 -- ---------------------------------------------------------------- read-only requests
-local function mateOut(player, mateId)
+local function memberHere(player, mateId)
     -- (2026-12-09, the member layer: squad_members.lua) your own summoned mate (the master and co-op owner checked), a bot of
     -- your party in your zone, or you while !gambits is on. Before, a mate of another master with the same id counted, and a
     -- bot in another zone counted as out while the editor's presence said "away".
@@ -1350,7 +1350,7 @@ requests.mates = function(player, w)
             chosen = (okR and type(selSet) == 'table') and selSet.num or 0
         end
 
-        local trust = mateOut(player, mate.id)
+        local trust = memberHere(player, mate.id)
         -- (review #68 S6, cap members1) what kind of member this is (mate / me / bot) and where it is: a mate out or not,
         -- you with !gambits on or off, a bot out (engine on), off (engine off) or away (another zone). Fields 18-19, sent
         -- only to an editor that asked ("mates m1"): an older one gets the line as before.
@@ -1844,7 +1844,7 @@ requests.chk = function(player, w)
         return
     end
 
-    local mob = mateOut(player, mate.id)
+    local mob = memberHere(player, mate.id)
     if mob == nil then
         G.reply(player, w[2], 'err', 'notout', 'call the squad mate first; the check uses its levels now')
         return
@@ -1914,7 +1914,7 @@ requests.wsl = function(player, w)
         return
     end
 
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local list = trust and usableWeaponSkills(trust)
     if trust == nil then
         G.reply(player, w[2], 'err', 'notout', 'call the squad mate first; its weapon skills depend on what it holds now')
@@ -2005,7 +2005,7 @@ end
 
 local function replySmn(player, id, Smn, mate)
     local s = Smn.getSettings(player, mate.id)
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local live = trust and Smn.live(trust) or nil
     G.reply(player, id, 'smn', mate.slot, jobName(mate.mjob), player:getCharVar(Smn.choiceVar(mate.id)), s.engage and 1 or 0,
         s.rage, s.ward, s.between, s.idle and 1 or 0, s.ruleSwitch and 1 or 0, trust and 1 or 0,
@@ -2049,7 +2049,7 @@ requests.sms = function(player, w)
 
     -- the Gambits avatar setting is a setting, not an order: no manual hold (an out mate takes it at once, unless it is
     -- already out; S.setChoice checks eligibility and the cost before it releases anything)
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
     Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, avatar ~= Smn.KEEP and trust or nil, has, false)
     replySmn(player, w[2], Smn, mate)
@@ -2263,7 +2263,7 @@ requests.smbc = function(player, w)
 
     -- (B8) st.avatar nil = "-": the mate's own avatar choice stays as it was
     if st.avatar ~= nil then
-        local trust = mateOut(player, mate.id)
+        local trust = memberHere(player, mate.id)
         local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
         Smn.setChoice(player, mate.id, mate.name, st.avatar ~= 0 and st.avatar or nil, st.avatar ~= Smn.KEEP and trust or nil, has, false)
     end
@@ -2315,7 +2315,7 @@ local function itemName(itemId)
 end
 
 local function replyWx(player, id, Wx, mate)
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local job = trust and trust:getMainJob() or mate.mjob
     local set = Wx.get(player, mate.id, job)
     local okL, level = G.levels(mate, player)
@@ -2361,7 +2361,7 @@ requests.wxs = function(player, w)
         return
     end
 
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local job = trust and trust:getMainJob() or mate.mjob
     local okL, level = G.levels(mate, player)
     local ok, why = Wx.setPiece(player, mate, job, slot, itemId, okL and level or 1)
@@ -2383,7 +2383,7 @@ requests.wxc = function(player, w)
         return
     end
 
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     Wx.clear(player, mate.id, trust and trust:getMainJob() or mate.mjob)
     if trust then
         Wx.liveApply(player, mate, trust)
@@ -2404,7 +2404,7 @@ requests.wxl = function(player, w)
         return
     end
 
-    local trust = mateOut(player, mate.id)
+    local trust = memberHere(player, mate.id)
     local okL, level = G.levels(mate, player)
     local list = Wx.choices(player, trust and trust:getMainJob() or mate.mjob, slot, okL and level or 1, 40, mate.id) -- (its bag at level 3)
     local lines, line, size = 0, {}, 0
@@ -2455,7 +2455,7 @@ end
 -- the member is a trust (false when that cannot be told)
 local function isTrustEntity(member)
     local ok, yes = pcall(function()
-        return member:getObjType() == xi.objType.TRUST
+        return member:getObjType() == xi.objType.TRUST -- (mates only: tells a trust from a character in the list of others)
     end)
 
     return ok and yes == true
