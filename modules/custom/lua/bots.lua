@@ -3484,10 +3484,10 @@ end
 -- "raise Tatako"). No tier asked: the best tier a bot of the party knows, as a mate tries its best tier first. nil when
 -- the parser finds no request (the line is read as before: a spell or ability by its full name).
 local function squadParserLines(player, text)
-    local okR, SR = pcall(require, 'modules/custom/lua/squad_requests')
+    -- (squad_requests.lua is loaded by the module loader as the global SQUAD_REQ; a second require of it fails)
+    local SR = rawget(_G, 'SQUAD_REQ')
     local okD, d = pcall(require, 'modules/custom/lua/squad_requests_data')
     if
-        not okR or
         not okD or
         type(SR) ~= 'table' or
         type(SR.parse) ~= 'function' or
