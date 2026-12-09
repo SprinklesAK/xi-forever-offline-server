@@ -1938,6 +1938,11 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
 // covered. The decisions are gambits::stepin::Walker's; the walk is this mate's path finder.
 auto CTrustController::StepInTick() -> bool
 {
+    if (!m_StepIn.Waiting())
+    {
+        return false;
+    }
+
     gambits::stepin::Moves moves;
     moves.walkIn = [this](CCharEntity* PLeader)
     {

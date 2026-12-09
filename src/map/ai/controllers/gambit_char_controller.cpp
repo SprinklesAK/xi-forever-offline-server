@@ -448,6 +448,11 @@ public:
     // right, after the wait, or as soon as a fight begins, from where it stands.
     void StepInTick()
     {
+        if (!m_StepIn.Waiting())
+        {
+            return;
+        }
+
         gambits::stepin::Moves moves;
         moves.walkIn = [](CCharEntity*)
         {
