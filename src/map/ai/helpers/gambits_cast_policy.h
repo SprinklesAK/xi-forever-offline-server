@@ -36,8 +36,12 @@ namespace gambits::castpolicy
 // (CTrustController::Cast) and a character the gambit engine runs (gambit_char_controller.cpp):
 // - a song or a self-only spell is cast on the caster; with squadRules, an enemy-only spell goes to the caster's enemy
 // - a buff, cure, debuff or -na another companion of the party is casting on the same target waits (trust_cast_gate.h)
+// - a spell another member's party chat request claims on the target is left to it (ClaimedByRequest)
 // Returns the target to cast on, or nothing when the spell must not start now.
 auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CSpell* PSpell, bool squadRules) -> std::optional<EntityId>;
+
+// another member answering a party chat request claimed this spell (its family) on PTarget (GAMBIT_CLAIM_*)
+auto ClaimedByRequest(const CBattleEntity* POwner, const CBattleEntity* PTarget, CSpell* PSpell) -> bool;
 
 // a party member whose spells the gate above weighs: a trust, or a character the gambit engine runs.
 // (2026-12-09, unification phase 4: kept on purpose wider than battleutils::PlaysBySquadRules) a retail trust (Kupipi's cures)

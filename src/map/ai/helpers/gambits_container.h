@@ -473,6 +473,9 @@ public:
     // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
     // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
     CBattleEntity* WakeTarget = nullptr;
+    // XI: Forever Offline (2026-12-09, unification phase 4) a party chat request this member answers holds its own rules
+    // (SQUAD_REQ_HOLD, for squad mates and bots alike): the engine pass starts nothing, a waiting area spell is not cast
+    auto RequestHold() const -> bool;
     // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller)
     bool MasterMoving = false;
     // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust" between actions): a squad mate that keeps a

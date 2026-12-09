@@ -648,11 +648,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         co_return;
     }
 
-    // XI: Forever Offline (2026-11-28, Discord: "a party-chat request waits while the rules keep acting first") a squad mate's
-    // request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few seconds
-    // ahead and renews it each second while the request waits, so the rules start nothing new and the request gets the next
-    // free moment. It runs out by itself; 0 (every other trust) changes nothing.
-    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && CompanionRules())
+    // XI: Forever Offline (2026-11-28, Discord: "a party-chat request waits while the rules keep acting first") a party chat
+    // request holds the member's own rules (RequestHold): they start nothing new, and the request gets the next free moment
+    if (RequestHold())
     {
         co_return;
     }
@@ -3780,6 +3778,15 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
 // XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
 // sub job's lower tier first): true when another squad mate of the party, alive and within 20 yalms, can cast a higher tier of
 // spellId's area buff (Protectra or Shellra; the tiers of a family have rising spell ids) right now. Any other spell: false.
+// a squad mate's request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few
+// seconds ahead and renews it each second while the request waits. (2026-12-09, unification phase 4) a bot answering a
+// request sets the same (bots.lua; before, GAMBIT_REQUEST_UNTIL, read only before a bot's cast: its abilities and weapon skills
+// went on). It runs out by itself; 0 (every other trust) changes nothing.
+auto CGambitsContainer::RequestHold() const -> bool
+{
+    return POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && CompanionRules();
+}
+
 auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> bool
 {
     auto* PSpell  = spell::GetSpell(spellId);

@@ -32,6 +32,8 @@
 #include "spell.h"
 #include "status_effect_container.h"
 
+#include <ctime>
+
 namespace gambits::castpolicy
 {
 
@@ -43,6 +45,27 @@ auto IsCompanionCaster(const CBattleEntity* PMember) -> bool
     }
 
     return PMember->objtype == TYPE_PC && ContainerOf(const_cast<CBattleEntity*>(PMember)) != nullptr;
+}
+
+// XI: Forever Offline (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the
+// members it had not reached yet) a party chat request a member is answering claims its spell family on each target for a few
+// seconds (GAMBIT_CLAIM_*: bots.lua for a bot, squad_requests.lua for a squad mate). (2026-12-09, unification phase 4: moved here
+// from the character host) every other caster's rules leave that spell on that target to it, squad mates' too.
+auto ClaimedByRequest(const CBattleEntity* POwner, const CBattleEntity* PTarget, CSpell* PSpell) -> bool
+{
+    if (PTarget == nullptr || PTarget->GetLocalVar("GAMBIT_CLAIM_UNTIL") <= static_cast<uint32>(std::time(nullptr)) ||
+        PTarget->GetLocalVar("GAMBIT_CLAIM_BY") == POwner->id)
+    {
+        return false;
+    }
+
+    const auto family = static_cast<uint32>(PSpell->getSpellFamily());
+    if (family != 0)
+    {
+        return PTarget->GetLocalVar("GAMBIT_CLAIM_FAMILY") == family;
+    }
+
+    return PTarget->GetLocalVar("GAMBIT_CLAIM_SPELL") == static_cast<uint32>(PSpell->getID());
 }
 
 // (moved here unchanged from CTrustController::Cast, 2026-12-05: POwner is any battle entity, PMaster and squadRules are given)
@@ -80,6 +103,11 @@ auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CS
     const auto PTarget      = castTarget.resolve<CBattleEntity>();
     const auto PSpellFamily = PSpell->getSpellFamily();
     bool       canCast      = true;
+
+    if (ClaimedByRequest(POwner, PTarget, PSpell))
+    {
+        return std::nullopt;
+    }
 
     // clang-format off
     PMaster->ForPartyWithTrusts(

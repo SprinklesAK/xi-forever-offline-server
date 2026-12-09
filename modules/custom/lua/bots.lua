@@ -3319,14 +3319,14 @@ local function requestRun(run)
         end
 
         st.requestUntil = nil
-        caster:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+        caster:setLocalVar('SQUAD_REQ_HOLD', 0)
         requestLog('%s by %s: done', run.spellName, caster:getName())
         requestEnd(run.casterId)
         return
     end
 
     st.requestUntil = os.time() + 12
-    caster:setLocalVar('GAMBIT_REQUEST_UNTIL', st.requestUntil) -- (its own gambit rules wait meanwhile)
+    caster:setLocalVar('SQUAD_REQ_HOLD', st.requestUntil) -- (its own gambit rules wait meanwhile)
     local m = nil
     if run.foe then
         local requests = rawget(_G, 'SQUAD_REQ')
@@ -3434,7 +3434,7 @@ local function requestRun(run)
         requestLog('%s by %s: out of MP (%d), %d member(s) left', run.spellName, caster:getName(), caster:getMP(), #run.queue - run.index + 1)
         chat(caster, 4, 'out of mp, sorry')
         st.requestUntil = nil
-        caster:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+        caster:setLocalVar('SQUAD_REQ_HOLD', 0)
         requestEnd(run.casterId)
         return
     end
@@ -3488,7 +3488,7 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     end
 
     local waited = os.time() - started
-    caster:setLocalVar('GAMBIT_REQUEST_UNTIL', os.time() + 4) -- (its own gambit rules wait meanwhile)
+    caster:setLocalVar('SQUAD_REQ_HOLD', os.time() + 4) -- (its own gambit rules wait meanwhile)
     if not fighting and #outside > 0 and waited < 8 then
         st.requestUntil = os.time() + 3
         player:setLocalVar('SQUAD_GATHER', os.time() + 3)

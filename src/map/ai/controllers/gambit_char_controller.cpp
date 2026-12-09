@@ -114,7 +114,7 @@ public:
         const auto aimed = gambits::castpolicy::Aim(m_PChar, Master(), target, PSpell, true);
         if (!aimed.has_value())
         {
-            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), target, "another caster / no target");
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), target, "another caster / a party request / no target");
             return false;
         }
 
@@ -125,19 +125,8 @@ public:
         }
 
         // (2026-12-07, round-2 manual test: "protect all" landed on 3 to 4 of 6) a bot working through a party chat request
-        // (bots.lua requestRun / requestArea set GAMBIT_REQUEST_UNTIL) casts only the request: its own rules wait, as one of
-        // their casts (or a walk-in for Protectra) cut the request's casts short
-        if (m_PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > static_cast<uint32>(std::time(nullptr)))
-        {
-            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "busy with a party request");
-            return false;
-        }
-
-        if (ClaimedByRequest(PSpell, aimed.value().resolve<CBattleEntity>()))
-        {
-            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "a party request covers it");
-            return false;
-        }
+        // casts only the request: since 2026-12-09 that hold is the engine's (SQUAD_REQ_HOLD, CGambitsContainer::RequestHold),
+        // and a spell another member's request claims on its target is left to it by the cast policy (castpolicy::Aim)
 
         if (StepInHolds(PSpell, aimed.value().resolve<CBattleEntity>(), spellid))
         {
@@ -622,26 +611,6 @@ private:
     // the magic state's own refusals that would each tell a real player a message (CMagicState::CanCastSpell): silenced,
     // not enough MP, out of the spell's reach. Checked first, so a rule that cannot start now is passed over quietly.
     // nullptr when it can start, else why not
-    // XI: Forever Offline (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the
-    // members it had not reached yet) a party chat request a bot is answering claims its spell family on each target for a few
-    // seconds (bots.lua: GAMBIT_CLAIM_*); the engine of every other character leaves that spell on that target to it.
-    auto ClaimedByRequest(CSpell* PSpell, const CBattleEntity* PTarget) const -> bool
-    {
-        if (PTarget == nullptr || PTarget->GetLocalVar("GAMBIT_CLAIM_UNTIL") <= static_cast<uint32>(std::time(nullptr)) ||
-            PTarget->GetLocalVar("GAMBIT_CLAIM_BY") == m_PChar->id)
-        {
-            return false;
-        }
-
-        const auto family = static_cast<uint32>(PSpell->getSpellFamily());
-        if (family != 0)
-        {
-            return PTarget->GetLocalVar("GAMBIT_CLAIM_FAMILY") == family;
-        }
-
-        return PTarget->GetLocalVar("GAMBIT_CLAIM_SPELL") == static_cast<uint32>(PSpell->getID());
-    }
-
     auto SpellCannotStart(CSpell* PSpell, const CBattleEntity* PTarget) const -> const char*
     {
         if (PTarget == nullptr)
@@ -856,7 +825,11 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         m_Gambits->MasterMoving = tick - m_MasterStillSince < MasterStillSecs;
     }
 
-    static_cast<CharHost*>(m_Host)->StepInTick(); // (an area spell it walked in for: cast once it stands right)
+    // (an area spell it walked in for: cast once it stands right; not while a party request holds its rules)
+    if (!m_Gambits->RequestHold())
+    {
+        static_cast<CharHost*>(m_Host)->StepInTick();
+    }
     co_await m_Gambits->Tick(tick, !engaged);
 }
 
