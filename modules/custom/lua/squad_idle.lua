@@ -19,35 +19,39 @@ I.every = 2000 -- ms between passes while it is on
 
 -- (2026-12-09, the member layer) every member here: your summoned mates and the bots of your party (bots.lua stops following,
 -- engaging and keeping its range while SQUAD_IDLE is on, as trust_controller.cpp does for a mate). Before, only trusts.
+-- Each entry: { rec = member record (kind 'mate' or 'bot'), entity = the entity }.
 local function mates(player)
-    local out = {}
-    for _, member in ipairs(require('modules/custom/lua/squad_members').present(player)) do
-        out[#out + 1] = member.entity
-    end
-
-    return out
+    return require('modules/custom/lua/squad_members').present(player)
 end
 
 local function apply(player, on)
-    for _, e in ipairs(mates(player)) do
+    for _, member in ipairs(mates(player)) do
+        local e = member.entity
+        -- (2026-12-09) a bot stops itself on SQUAD_IDLE (bots.lua lets go of the fight, stops following); the auto attack and
+        -- disengage calls are a trust's
+        local trust = member.rec.kind == 'mate'
         if on then
             e:setLocalVar('SQUAD_IDLE', 1)
-            pcall(function() e:setAutoAttackEnabled(false) end)
-            if e:isEngaged() then
-                pcall(function() e:disengage() end)
+            if trust then
+                pcall(function() e:setAutoAttackEnabled(false) end)
+                if e:isEngaged() then
+                    pcall(function() e:disengage() end)
+                end
             end
         elseif e:getLocalVar('SQUAD_IDLE') ~= 0 then
             e:setLocalVar('SQUAD_IDLE', 0)
             -- (2026-12-08, audit A2) back to what the mate's own Attack setting says (!squad autoattack: on, off, or by its
             -- job), not always "on": a Black Mage or a mate with Attack off started to swing after !idle off
-            local on = true
-            pcall(function()
-                local sw = rawget(_G, 'SQUAD_SWITCHES')
-                if type(sw) == 'table' and type(sw.autoAttack) == 'function' then
-                    on = sw.autoAttack(player:getCharVar('SQUAD_AUTOATK_' .. e:getLocalVar('SQUAD_ID')), e:getMainJob()) ~= false
-                end
-            end)
-            pcall(function() e:setAutoAttackEnabled(on) end)
+            if trust then
+                local on = true
+                pcall(function()
+                    local sw = rawget(_G, 'SQUAD_SWITCHES')
+                    if type(sw) == 'table' and type(sw.autoAttack) == 'function' then
+                        on = sw.autoAttack(player:getCharVar('SQUAD_AUTOATK_' .. member.rec.id), e:getMainJob()) ~= false
+                    end
+                end)
+                pcall(function() e:setAutoAttackEnabled(on) end)
+            end
         end
     end
 end
