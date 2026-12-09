@@ -2199,8 +2199,10 @@ class BotsModule : public CPPModule
                                CBaseEntity* PTarget = targetOf(target);
                                if (CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId)))
                                {
-                                   const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
-                                   if ((valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self)) && (!PTarget || PTarget->objtype != TYPE_MOB))
+                                   const uint16 valid    = static_cast<uint16>(PAbility->getValidTarget());
+                                   const bool   forEnemy = (valid & static_cast<uint16>(xi::TargetType::Enemy)) != 0;
+                                   const bool   forSelf  = (valid & static_cast<uint16>(xi::TargetType::Self)) != 0;
+                                   if (forEnemy && !forSelf && (!PTarget || PTarget->objtype != TYPE_MOB))
                                    {
                                        CCharEntity* PChar = charOf(botOf(charId));
                                        PTarget = PChar ? PChar->GetBattleTarget() : nullptr;
@@ -2208,6 +2210,14 @@ class BotsModule : public CPPModule
                                        {
                                            return false;
                                        }
+                                   }
+
+                                   // (2026-12-09, one chat pipeline) a party chat request names the monster the squad mates would aim
+                                   // at (bots.lua abilityRequest); an ability that is not for the enemy but for its user (Berserk, a
+                                   // Waltz) still goes on the bot, as before. A monster can never take such an ability.
+                                   if (!forEnemy && forSelf && PTarget && PTarget->objtype == TYPE_MOB)
+                                   {
+                                       PTarget = charOf(botOf(charId));
                                    }
                                }
                                return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::JobAbility, PTarget, abilityId);

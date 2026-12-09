@@ -94,7 +94,42 @@ local function rank(result)
     return RANK[result] or 1
 end
 
+-- (2026-12-09, one chat pipeline) a bot player of the party: a member the request dispatcher hands to the bots' runner
+-- (bots.lua xi.bots.requestUnit) and that answers in its own words (xi.bots.requestReply), not through a squad voice pack
+function R.isBot(entity)
+    local ok, bot = pcall(function()
+        return BotIsBot ~= nil and BotIsBot(entity:getID())
+    end)
+
+    return ok and bot == true
+end
+
+-- what a bot says when it cannot do a request (the squad mates say it through their voice packs: squad.lua onSpellCommand)
+R.BOT_REPLY = R.BOT_REPLY or {
+    unknown = "can't do %s, sorry", notready = '%s is not ready yet, or not enough mp', notarget = 'nothing to cast %s on',
+    busy = 'busy, ask %s again in a sec', far = 'too far away for %s', refused = '%s would not take on that one',
+}
+
+local function pretty(name)
+    local text = tostring(name):gsub('_', ' ')
+    text = text:gsub('(%a)([%w]*)', function(first, rest)
+        local word = first .. rest
+        if word:match('^[ivxIVX]+$') then
+            return word:upper()
+        end
+
+        return first:upper() .. rest
+    end)
+
+    return text
+end
+
 local function report(player, mate, spellName, result)
+    if R.isBot(mate) and xi.bots ~= nil and xi.bots.requestReply ~= nil then
+        xi.bots.requestReply(mate, string.format(R.BOT_REPLY[result] or R.BOT_REPLY.unknown, pretty(spellName)))
+        return
+    end
+
     local handler = xi.squad.onSpellCommand
     if type(handler) == 'function' then
         local ok, err = pcall(handler, player, mate, spellName, result)
@@ -157,21 +192,6 @@ R.WHY_TEXT = { [1] = 'I could not get close enough', [2] = 'I could not get ther
                [4] = 'the target changed (gone, up again, or in another area)', [5] = 'not enough MP, or it is still recasting',
                [6] = 'I was busy with something else when I got there' }
 
--- 'cure_iv' -> 'Cure IV'
-local function pretty(name)
-    local text = tostring(name):gsub('_', ' ')
-    text = text:gsub('(%a)([%w]*)', function(first, rest)
-        local word = first .. rest
-        if word:match('^[ivxIVX]+$') then
-            return word:upper()
-        end
-
-        return first:upper() .. rest
-    end)
-
-    return text
-end
-
 local function say(player, mate, event, vars)
     local lines = R.LINES[event]
     if lines == nil or #lines == 0 then
@@ -182,6 +202,11 @@ local function say(player, mate, event, vars)
     text = text:gsub('{(%w+)}', function(key)
         return tostring((vars or {})[key] or '')
     end)
+
+    if R.isBot(mate) and xi.bots ~= nil and xi.bots.requestReply ~= nil then
+        xi.bots.requestReply(mate, text)
+        return
+    end
 
     pcall(function()
         player:printToPlayer(text, 4, mate:getPacketName())
@@ -231,7 +256,10 @@ function R.taken(player, spellId, target)
     return untilT ~= nil and untilT > now()
 end
 
-function R.claim(player, spellId, target)
+-- caster (optional): who casts it. (2026-12-09, one chat pipeline) the claim is also put on the target for the gambit engine of
+-- every other character (GAMBIT_CLAIM_*, gambit_char_controller.cpp ClaimedByRequest, as the bots' requests do): a bot's or
+-- your own rule no longer casts the same buff on a member a squad mate is walking to
+function R.claim(player, spellId, target, caster)
     local key = idOf(player)
     local mine = R.claims[key] or {}
     R.claims[key] = mine
@@ -242,6 +270,16 @@ function R.claim(player, spellId, target)
     end
 
     mine[claimKey(spellId, target)] = now() + castSeconds(spellId) + R.CLAIM_PAD
+    if caster == nil or target == nil then
+        return
+    end
+
+    pcall(function()
+        target:setLocalVar('GAMBIT_CLAIM_SPELL', spellId)
+        target:setLocalVar('GAMBIT_CLAIM_FAMILY', GetSpell(spellId):getSpellFamily())
+        target:setLocalVar('GAMBIT_CLAIM_BY', caster:getID())
+        target:setLocalVar('GAMBIT_CLAIM_UNTIL', now() + castSeconds(spellId) + R.CLAIM_PAD)
+    end)
 end
 
 -----------------------------------
@@ -270,6 +308,40 @@ local function effectOf(spellName)
     local base = tostring(spellName):gsub('_[ivx]+$', '')
     local name = R.EFFECT[base]
     return name ~= nil and xi.effect ~= nil and xi.effect[name] or nil
+end
+
+-- (2026-12-09, one chat pipeline) one table of the effect that proves a requested cast landed, for squad mates and bots: the
+-- spell's name (R.EFFECT, the mates' table) and, for the families whose every spell leaves one effect, its family
+-- (xi.magic.spellFamily; the bots' table had the family numbers). The squad mates' answer reads the name part (R.acknowledge),
+-- as before.
+R.FAMILY_EFFECT = R.FAMILY_EFFECT or {
+    PROTECT = 'PROTECT', PROTECTRA = 'PROTECT', SHELL = 'SHELL', SHELLRA = 'SHELL', HASTE = 'HASTE', REGEN = 'REGEN', REFRESH = 'REFRESH',
+    PHALANX = 'PHALANX',
+}
+
+function R.landingEffect(spellId, spellName)
+    local byName = spellName ~= nil and effectOf(string.lower(tostring(spellName)):gsub(' ', '_')) or nil
+    if byName ~= nil then
+        return byName
+    end
+
+    local ok, family = pcall(function()
+        return GetSpell(spellId):getSpellFamily()
+    end)
+
+    for name, effect in pairs(R.FAMILY_EFFECT) do
+        if
+            ok and
+            xi.magic ~= nil and
+            xi.magic.spellFamily ~= nil and
+            xi.magic.spellFamily[name] == family and
+            xi.effect ~= nil
+        then
+            return xi.effect[effect]
+        end
+    end
+
+    return nil
 end
 
 function R.release(player, spellId, target)
@@ -331,7 +403,7 @@ function R.awaitDeferred(player, mate, spellName, spellId, target, how)
         end)
 
         if okV and sid == spellId and state == 2 then
-            R.claim(player, spellId, target) -- (the cast is on its way now: the claim lasts its cast time from here)
+            R.claim(player, spellId, target, mate) -- (the cast is on its way now: the claim lasts its cast time from here)
             R.acknowledge(player, mate, spellName, spellId, target)
         elseif okV and sid == spellId and state == 3 then
             R.release(player, spellId, target)
@@ -418,6 +490,63 @@ xi.squad.lineTaken = function(player, text)
     return R.lineTaken(player, text)
 end
 
+-- (2026-12-09, one chat pipeline: one voice per line) a request no squad mate can do may still be done by a bot of the party
+-- (bots.lua reads the same line right after the mates). The mate's "I cannot" is said only when no bot took the line: the
+-- bots mark a line they act on or answer (xi.squad.botTookLine), and the mate's answer waits R.BOT_WAIT_MS for that. With no
+-- bot in the party the answer comes at once, as before.
+R.BOT_WAIT_MS = 400
+R.botLines = R.botLines or {} -- [player id] = { text = 'normalised', untilT = time }
+
+function R.botTook(player, text)
+    R.botLines[idOf(player)] = { text = norm(text), untilT = now() + R.LINE_SECONDS }
+end
+
+function R.botTookLine(player, text)
+    local line = R.botLines[idOf(player)]
+    return line ~= nil and line.untilT > now() and line.text == norm(text)
+end
+
+function R.partyHasBot(player)
+    local ok, list = pcall(function()
+        return player:getParty()
+    end)
+
+    for _, member in pairs((ok and type(list) == 'table') and list or {}) do
+        local okB, bot = pcall(function()
+            return BotIsBot ~= nil and BotIsBot(member:getID())
+        end)
+
+        if okB and bot then
+            return true
+        end
+    end
+
+    return false
+end
+
+function R.replyUnlessBot(player, text, reply)
+    if text == nil or not R.partyHasBot(player) then
+        reply()
+        return
+    end
+
+    local ok = pcall(function()
+        player:timer(R.BOT_WAIT_MS, function()
+            if not R.botTookLine(player, text) then
+                reply()
+            end
+        end)
+    end)
+
+    if not ok then
+        reply()
+    end
+end
+
+xi.squad.botTookLine = function(player, text)
+    R.botTook(player, text)
+end
+
 xi.squad.requestsOn = function(player)
     return R.on(player)
 end
@@ -500,7 +629,7 @@ function R.cast(player, askedMates, everyone, spellId, spellName, named, text)
         if result == 'cast' or result == 'approach' or result == 'stepin' then
             anyCast = true
             if kind ~= 'enemy' then
-                R.claim(player, spellId, target)
+                R.claim(player, spellId, target, mate)
             end
 
             R.markLine(player, text)
@@ -520,11 +649,13 @@ function R.cast(player, askedMates, everyone, spellId, spellName, named, text)
     end
 
     if not anyCast then
-        if worstFailure == 'far' then
-            R.sayFar(player, failureSpeaker, spellName, spellId, target)
-        else
-            report(player, failureSpeaker, spellName, worstFailure)
-        end
+        R.replyUnlessBot(player, text, function()
+            if worstFailure == 'far' then
+                R.sayFar(player, failureSpeaker, spellName, spellId, target)
+            else
+                report(player, failureSpeaker, spellName, worstFailure)
+            end
+        end)
     end
 
     return true
@@ -588,6 +719,87 @@ function R.tokens(text, d)
     end
 
     return out
+end
+
+-- (2026-12-09, one chat pipeline) the words of a line read as a spell's own name, for squad mates (squad_logic.lua, the
+-- plain spell path) and bots (bots.lua) alike: a word of D.SPELL_WORDS is the spell it stands for ("grav" -> "gravity",
+-- "lulla" -> "foe lullaby"), and a tier digit is the tier's numeral, either on its own after a word ("dia 2" -> "dia ii") or
+-- on a spell word ("sg2" -> "sleepga ii", "slow2" -> "slow ii"; known(word) says whether a word is a spell's name). Tier 1 is
+-- the plain spell ("dia 1" -> "dia"). Every other word is kept as it is.
+local numerals = { '', 'ii', 'iii', 'iv', 'v', 'vi' }
+
+function R.spellWords(d, words, known)
+    local short = (d ~= nil and d.SPELL_WORDS) or {}
+    local out = {}
+    local function put(word, digit)
+        for w in tostring(short[word or ''] or word or ''):gmatch('%S+') do
+            out[#out + 1] = w
+        end
+
+        if digit ~= nil and numerals[digit] ~= '' then
+            out[#out + 1] = numerals[digit]
+        end
+    end
+
+    for _, word in ipairs(words or {}) do
+        local letters, digit = word:match('^(%a+)(%d)$')
+        local tier = tonumber(digit or word:match('^(%d)$'))
+        if
+            letters ~= nil and
+            numerals[tier] ~= nil and
+            (short[letters] ~= nil or (known ~= nil and known(letters)))
+        then
+            put(letters, tier)
+        elseif
+            letters == nil and
+            tier ~= nil and
+            numerals[tier] ~= nil and
+            #out > 0
+        then
+            put(nil, tier)
+        else
+            put(word)
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-09, one chat pipeline) the monster a spell or ability for the enemy that was asked in party chat goes on, aimed as
+-- the squad mates aim it (squad.cpp trySquadCast): your battle target, else the caster's, else the monster you have
+-- targeted (the game's <t>). nil when there is none. Used for members run from Lua (bots).
+function R.foe(player, caster)
+    local picks =
+    {
+        function()
+            return player:getTarget()
+        end,
+
+        function()
+            return caster:getTarget()
+        end,
+
+        function()
+            return player:getCursorTarget()
+        end,
+    }
+
+    for _, pick in ipairs(picks) do
+        local ok, foe = pcall(function()
+            local t = pick()
+            if t ~= nil and t:getObjType() == xi.objType.MOB and t:isAlive() then
+                return t
+            end
+
+            return nil
+        end)
+
+        if ok and foe ~= nil then
+            return foe
+        end
+    end
+
+    return nil
 end
 
 -- phrase -> { keys = {...}, implicit = bool }, built again when the data module is a new table (a hot reload)
@@ -762,19 +974,40 @@ local function spellIdOf(name)
     return id
 end
 
+-- (2026-12-09, one chat pipeline) the line the request dispatcher read in this packet, for the bots' handler that reads the same
+-- packet right after (bots.lua): took = it was a request and is done (by a mate or a bot, or answered). The squad's handler runs
+-- first only while a trust is out (squad.cpp); otherwise the bots' handler runs the dispatcher itself.
+R.dispatched = R.dispatched or {} -- [player id] = { text = 'normalised', untilT = time, took = bool }
+
+function R.takeDispatched(player, text)
+    local line = R.dispatched[idOf(player)]
+    R.dispatched[idOf(player)] = nil
+    if line ~= nil and line.untilT > now() and line.text == norm(text) then
+        return line.took
+    end
+
+    return nil
+end
+
 -- squad_logic.lua asks first, when the extras are on: true = the line was a request and is done
 function R.pre(player, text, hadAutoTranslate)
+    local took = R.dispatch(player, text)
+    R.dispatched[idOf(player)] = { text = norm(text), untilT = now() + 2, took = took }
+    return took
+end
+
+-- read a line and hand its request to the best members (squad mates and bots): true = the line was a request and is done
+function R.dispatch(player, text)
     if not R.more(player) then
         return false
     end
 
     local d = data()
-    local logic = rawget(_G, 'SQUAD_LOGIC')
-    if d == nil or logic == nil or logic.mates == nil then
+    if d == nil then
         return false
     end
 
-    local mates = logic.mates(player)
+    local mates = R.members(player)
     if #mates == 0 then
         return false
     end
@@ -855,6 +1088,34 @@ local function isDown(entity)
     return ok and down == true
 end
 
+-- (2026-12-09, one chat pipeline) the members a party chat request may go to: the squad mates that may answer (squad_logic.lua
+-- L.mates), then the bots of the party here and alive that may answer (not stopped with !idle). One ranking picks among them
+-- all (ordered: the role the family wants, then MP, then distance, mate or bot alike).
+function R.members(player)
+    local logic = rawget(_G, 'SQUAD_LOGIC')
+    local out = {}
+    for _, mate in ipairs((logic ~= nil and logic.mates ~= nil) and logic.mates(player) or {}) do
+        out[#out + 1] = mate
+    end
+
+    local ok, list = pcall(function()
+        return player:getParty()
+    end)
+
+    for _, member in pairs((ok and type(list) == 'table') and list or {}) do
+        if
+            R.isBot(member) and
+            not isDown(member) and
+            sameZone(player, member) and
+            R.mayAnswer(player, member)
+        then
+            out[#out + 1] = member
+        end
+    end
+
+    return out
+end
+
 -- who a group request is about: you first, then the party in its order
 local function groupTargets(player, fam)
     local out = {}
@@ -895,12 +1156,15 @@ local function finish(req)
     end
 
     if spell ~= nil and not req.acked then
-        if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
-            -- (B9) the distance and the reach, and why the mate does not walk over (a fight, the camp)
-            R.sayFar(req.player, speaker or req.asked[1], spell, worstUnit.tiers[1].id, worstUnit.target)
-        else
-            report(req.player, speaker or req.asked[1], spell, worst)
-        end
+        -- (2026-12-09, one chat pipeline) said only when no bot of the party took the line (R.replyUnlessBot)
+        R.replyUnlessBot(req.player, req.text, function()
+            if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
+                -- (B9) the distance and the reach, and why the mate does not walk over (a fight, the camp)
+                R.sayFar(req.player, speaker or req.asked[1], spell, worstUnit.tiers[1].id, worstUnit.target)
+            else
+                report(req.player, speaker or req.asked[1], spell, worst)
+            end
+        end)
     end
 
     -- nothing was cast and nothing failed: say why, once (everyone has it already, nobody needs it, nobody is down)
@@ -1060,8 +1324,14 @@ local function tryList(req, unit, list)
     for _, mate in ipairs(list) do
         local mateWorst, mateTier = 'unknown', nil
         for _, tier in ipairs(unit.tiers) do
-            local result = SquadCastSpell(req.player, mate, tier.id, unit.named)
-            if result == 'cast' then
+            -- (2026-12-09, one chat pipeline) a bot is handed the unit by the bots' runner (bots.lua xi.bots.requestUnit: it
+            -- walks in, waits its turn and the recast, checks the landing and answers itself); a squad mate casts it here
+            local isBot = R.isBot(mate) and xi.bots ~= nil and xi.bots.requestUnit ~= nil
+            local result = isBot and xi.bots.requestUnit(req.player, mate, tier.id, unit.named, tier.name, req.acked) or
+                SquadCastSpell(req.player, mate, tier.id, unit.named)
+            if result == 'cast' and isBot then
+                return 'cast', mate, tier, 'bot'
+            elseif result == 'cast' then
                 R.releaseRules(mate)
                 return 'cast', mate, tier
             elseif result == 'approach' or result == 'stepin' then
@@ -1140,10 +1410,12 @@ local function step(req)
                 if result == 'cast' then
                     req.speaker = req.speaker or a
                     unit.state, unit.id, unit.spellName = 'casting', b.id, b.name
-                    R.claim(req.player, unit.id, unit.target)
+                    R.claim(req.player, unit.id, unit.target, a)
                     R.markLine(req.player, req.text)
                     -- (B4) each mate casting a spell on herself answers for her own cast, checked on her
-                    if how ~= nil then
+                    if how == 'bot' then
+                        req.acked = true -- (a bot answers for its own casts and checks their landing itself)
+                    elseif how ~= nil then
                         -- (B9 / B11) "on my way" now, then cast or not, each said (also for a later unit of the same request)
                         req.acked = true
                         R.awaitDeferred(req.player, a, unit.spellName, unit.id, unit.target, how)
@@ -1197,7 +1469,17 @@ function R.feed(player, mates, intent, text)
         return false
     end
 
-    local who = intent.asked ~= nil and { intent.asked } or mates
+    local who = {}
+    for _, mate in ipairs(intent.asked ~= nil and { intent.asked } or mates) do
+        if not R.isBot(mate) then
+            who[#who + 1] = mate -- (bots eat by their own rules: bots_consumables.lua)
+        end
+    end
+
+    if #who == 0 then
+        return false
+    end
+
     local ate = 0
     for _, mate in ipairs(who) do
         local before = mate:getLocalVar('SQUAD_FOOD_ID')

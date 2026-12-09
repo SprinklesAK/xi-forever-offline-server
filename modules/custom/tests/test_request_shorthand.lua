@@ -1,7 +1,7 @@
 -- (2026-12-09) party chat shorthand (FFXI party slang) through the real squad_requests.lua parser and its data: the letters
 -- with a tier digit ("c4", "r2", "cg3", "rr2", and "cure4"), "cg" / "curaga", "rr", "zzz" (cure me: wakes), "na" (the -na
 -- for what ails you). What must NOT be a request: a lone "c", buff shorthand ("pro4"), a word of chat after a request.
--- Squad mates and bots read the same parser (bots.lua squadParserLines), so this covers both. No server, no database.
+-- Squad mates and bots read the same parser (squad_requests.lua R.dispatch), so this covers both. No server, no database.
 --   luajit test_request_shorthand.lua <server root>
 local LUA = string.format('%s/modules/custom/lua', assert(arg[1], 'usage: test_request_shorthand.lua <server root>'))
 

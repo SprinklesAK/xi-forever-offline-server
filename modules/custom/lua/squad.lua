@@ -1329,7 +1329,9 @@ function SQUAD_CAMPX.topUp(player, c, member)
     c.topUpAt[id] = now + SQUAD_CAMPX.TOP_UP_EVERY
     local name = member:getObjType() == xi.objType.PC and member:getName() or member:getPacketName()
     local text = id == player:getID() and 'cure me' or ('cure ' .. tostring(name))
-    local ok, taken = pcall(req.pre, player, text, false)
+    -- (2026-12-09, one chat pipeline) the dispatcher itself (R.pre is the chat line's entry): the best fitting member cures,
+    -- a squad mate or a bot of the party
+    local ok, taken = pcall(req.dispatch or req.pre, player, text, false)
     return ok and taken == true
 end
 SQUAD_CAMPX.GEAR_LIST_MAX = 150 -- (2026-12-01) the most pieces !squad gearlist sends for one slot (it was 40)
@@ -8169,13 +8171,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-11-30, !squad fighton) stop also calls off the party's fight for 30 s (trust_controller.cpp FightOnTarget)
             player:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30)
         end
-        local result = xi.squad.attackOrder(player, stop)
-        if xi.bots and type(xi.bots.partyOrder) == 'function' then
-            if stop or result == true then
-                pcall(xi.bots.partyOrder, player, stop and 'stop' or 'attack')
-            end
-        end
-
+        -- (2026-12-09, one chat pipeline) the bots take the order once, inside attackOrder (xi.bots.squadOrder); a second
+        -- order through xi.bots.partyOrder made them say "on it" / "stopping" as well
+        xi.squad.attackOrder(player, stop)
         return
     end
 
