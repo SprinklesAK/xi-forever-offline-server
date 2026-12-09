@@ -196,8 +196,9 @@ end
 function A.ownerOf(mob)
     -- (2026-12-09, the member layer) a bot's or your stand-in (gambits_member.lua M.proxy) names the character whose merits
     -- count; a squad mate's are its master's
-    if type(mob) == 'table' and mob.meritOwner ~= nil then
-        return mob.meritOwner
+    -- (rawget: a recorder such as profileFor's answers every field with a function through its metatable)
+    if type(mob) == 'table' and rawget(mob, 'meritOwner') ~= nil then
+        return rawget(mob, 'meritOwner')
     end
 
     local master = mob:getMaster()
