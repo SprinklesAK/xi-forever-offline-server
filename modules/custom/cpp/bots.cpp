@@ -89,6 +89,7 @@
 #include "map/status_effect_container.h"
 #include "map/persist_batch.h"
 #include "map/enums/party_kind.h"
+#include "map/utils/battleutils.h"
 #include "map/utils/charutils.h"
 #include "map/utils/blueutils.h"
 #include "map/utils/puppetutils.h"
@@ -121,7 +122,7 @@ namespace
 
 // Bot ACCOUNTS start at 21000000 (that is what marks a bot). Bot CHARACTERS use 16000000-16777215: the game client
 // treats any id from 0x01000000 (16777216) up as an NPC or monster and will not invite it, so a character id must stay below.
-constexpr uint32 BotAccBase     = 21000000;
+constexpr uint32 BotAccBase     = battleutils::BotAccountBase; // (one value for the server: utils/battleutils.h)
 constexpr uint32 BotCharBase    = 16000000;
 constexpr uint32 BotCharEnd     = 0x01000000;
 float            g_runYalmsPerSec = 4.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)

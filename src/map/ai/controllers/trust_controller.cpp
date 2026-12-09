@@ -2096,7 +2096,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // XI: Forever Offline (unified gambits): where the spell goes (a song or a self-only spell on the caster, an enemy-only spell
     // on the enemy) and whether it waits for another caster of the party is the shared cast policy (gambits_cast_policy.cpp),
     // moved there unchanged so a character the gambit engine runs can use the same rules
-    const auto aimed = gambits::castpolicy::Aim(POwner, static_cast<CCharEntity*>(POwner->PMaster), target, PSpell, POwner->GetLocalVar("SQUAD_ID") != 0);
+    const auto aimed = gambits::castpolicy::Aim(POwner, static_cast<CCharEntity*>(POwner->PMaster), target, PSpell, battleutils::PlaysBySquadRules(POwner));
     if (!aimed.has_value())
     {
         return false;

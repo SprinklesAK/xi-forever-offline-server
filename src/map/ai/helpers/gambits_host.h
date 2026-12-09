@@ -74,7 +74,8 @@ public:
     virtual auto IsAbilityOnRecast(CAbility* PAbility) const -> bool = 0;
     // the owner walks a path now (an animation rule waits)
     virtual auto IsFollowingPath() const -> bool = 0;
-    // the squad's rules apply to this owner (reach, the TP rule hold, camp ...): a squad mate, or a character run by the engine
+    // the squad's rules apply to this owner (reach, area sizes, camp, Use item / Blood Pact / pet rules):
+    // battleutils::PlaysBySquadRules, a squad mate or an engine-run bot; never the real player (also not under !gambits)
     virtual auto SquadRules() const -> bool = 0;
 
     // called at the start of each engine tick (a character refreshes its spell list and weapon skills here)

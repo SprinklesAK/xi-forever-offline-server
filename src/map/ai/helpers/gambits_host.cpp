@@ -30,6 +30,7 @@
 #include "entities/char_entity.h"
 #include "entities/trust_entity.h"
 #include "recast_container.h"
+#include "utils/battleutils.h"
 
 namespace gambits
 {
@@ -124,7 +125,7 @@ public:
 
     auto SquadRules() const -> bool override
     {
-        return m_PTrust->GetLocalVar("SQUAD_ID") != 0;
+        return battleutils::PlaysBySquadRules(m_PTrust); // (a squad mate; the one companion test, 2026-12-09)
     }
 
 private:

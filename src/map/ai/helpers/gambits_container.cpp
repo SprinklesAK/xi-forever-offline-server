@@ -521,7 +521,7 @@ void CGambitsContainer::RemoveAllGambits()
 auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
 {
     namespace rx = squad::reaction;
-    const bool squadMate = m_Host->SquadRules();
+    const bool squadMate = CompanionRules();
     auto*      PTarget   = POwner->GetBattleTarget();
     uintptr_t  actionKey = 0;
     if (squadMate && PTarget != nullptr && PTarget->PAI != nullptr &&
@@ -652,7 +652,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few seconds
     // ahead and renews it each second while the request waits, so the rules start nothing new and the request gets the next
     // free moment. It runs out by itself; 0 (every other trust) changes nothing.
-    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && m_Host->SquadRules())
+    if (POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && CompanionRules())
     {
         co_return;
     }
@@ -665,7 +665,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // XI: Forever Offline (2026-12-04, Discord Jaymz, squad_tp_rule.h) a squad mate's rule that reads its own TP (Self: TP >= 1000
     // -> Berserk) and could act now holds the weapon skill for this pass, so the rules run first; at most MaxHoldSeconds in a row
     bool tpRuleHold = false;
-    if (!supportOnly && POwner->health.tp >= 1000 && m_Host->SquadRules())
+    if (!supportOnly && POwner->health.tp >= 1000 && CompanionRules())
     {
         const uint32 now   = nowSeconds();
         const uint32 since = POwner->GetLocalVar("SQUAD_TPRULE_HOLD");
@@ -689,7 +689,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     }
 
     // XI: Forever Offline (Squad healer range): squad mates' spell rules reach party members as far as the spell does
+    // (2026-12-09, unification phase 4) squadMate: plays by the squad's reach (a squad mate, an engine-run bot);
+    // companion: also the player under !gambits, whose spells keep a player's reach (CMagicState::CanCastSpell)
     const bool squadMate = m_Host->SquadRules();
+    const bool companion = CompanionRules();
 
     // XI: Forever Offline: the area reach of party effects (map.TRUST_AOE_RANGE) and the clock the rest of a rule counts in
     const bool    areaRetail = TrustAoeRetail();
@@ -723,20 +726,20 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
         // XI: Forever Offline (2026-12-05, Discord Art-Machine: "check position, adjust, then the next gambit") on its way to its
         // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
-        if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
+        if (OutOfPlace && companion && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
         {
             continue;
         }
 
         // (other trusts only need the reach under the retail area range; squad mates always had it)
-        const auto ruleSpell = (squadMate || areaRetail) ? RuleSpellReach(POwner, Spells(), gambit, areaRetail) : std::nullopt;
+        const auto ruleSpell = (companion || areaRetail) ? RuleSpellReach(POwner, Spells(), gambit, areaRetail) : std::nullopt;
 
         // XI: Forever Offline: a rule that spreads an area effect from its caster (Protectra, a song, a roll) and keeps acting on
         // a member the area does not reach rests for that member (gambits_backoff.h). Only under the retail area range:
         // the stock server's trusts are always covered, so such a rule always converges there.
         const bool areaRule = areaRetail && ruleSpell.has_value() && ruleSpell->selfOnly && ruleSpell->radius > 0.0f;
 
-        auto isValidMember = [this, squadMate, areaRule, nowMs, &ruleSpell, &gambit](CBattleEntity* PSettableTarget, CBattleEntity* PPartyTarget)
+        auto isValidMember = [this, squadMate, companion, areaRule, nowMs, &ruleSpell, &gambit](CBattleEntity* PSettableTarget, CBattleEntity* PPartyTarget)
         {
             if (PSettableTarget || !PPartyTarget->isAlive() || POwner->loc.zone != PPartyTarget->loc.zone)
             {
@@ -746,6 +749,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             if (areaRule && m_AreaGuard.Blocked(gambit.identifier, PPartyTarget->id, nowMs))
             {
                 return false;
+            }
+
+            // (2026-12-09, unification phase 4) the player under !gambits: a player's reach, what the cast itself is allowed
+            // (before, the squad's reach: cures on members 20-26 yalms away were chosen and then refused at every pass)
+            if (!squadMate && companion)
+            {
+                return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, reach::PlayerPartyReach(ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize));
             }
 
             if (!squadMate)
@@ -1310,7 +1320,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         auto spell_id = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(action.select_arg));
                         // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
                         // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
-                        if (spell_id.has_value() && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
+                        if (spell_id.has_value() && companion && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
                         {
                             spell_id = std::nullopt;
                         }

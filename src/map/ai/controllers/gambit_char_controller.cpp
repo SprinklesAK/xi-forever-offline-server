@@ -53,10 +53,6 @@
 namespace
 {
 
-// a bot player's account (modules/custom/cpp/bots.cpp BotAccBase): the engine may turn a bot to face its target and clears its
-// last step before a cast (bots.cpp BotCast), as the bot module does; a real player's own client keeps doing that
-constexpr uint32 BotAccountBase = 21000000;
-
 // how often a character's spell list and weapon skills are read again, when nothing else changed (a scroll, a skill up)
 constexpr auto RefreshEvery = 30s;
 
@@ -113,7 +109,8 @@ public:
             return false;
         }
 
-        // where it goes, and whether it waits for another caster: the squad mates' own cast policy
+        // where it goes, and whether it waits for another caster: the squad mates' own cast policy (an enemy-only spell in a
+        // rule on oneself goes to the enemy for every character the engine runs, the player included: what the rule means)
         const auto aimed = gambits::castpolicy::Aim(m_PChar, Master(), target, PSpell, true);
         if (!aimed.has_value())
         {
@@ -393,9 +390,12 @@ public:
         return false; // (a character has no path finder; the bot module or the player moves it)
     }
 
+    // (2026-12-09, unification phase 4) the one companion test: a bot plays by the squad's reach and areas; the player under
+    // !gambits by a player's, as his casts do (CMagicState, CBattleEntity::OnCastFinished). The engine's companion features
+    // (TP rule hold, reaction pass ...) still run for him: CGambitsContainer::CompanionRules
     auto SquadRules() const -> bool override
     {
-        return true; // (a character run by the engine is a companion like a squad mate: the squad's reach, TP rule hold ...)
+        return battleutils::PlaysBySquadRules(m_PChar);
     }
 
     void BeginTick(gambits::CGambitsContainer& container) override
@@ -440,9 +440,11 @@ public:
     }
 
 private:
+    // a bot player: the engine may turn it to face its target and clears its last step before a cast (bots.cpp BotCast), as
+    // the bot module does; a real player's own client keeps doing that
     auto IsBot() const -> bool
     {
-        return m_PChar->accid >= BotAccountBase;
+        return battleutils::IsBotAccount(m_PChar);
     }
 
     // the leader or the bot fights (CTrustController::StepInRadius: no step-in then)

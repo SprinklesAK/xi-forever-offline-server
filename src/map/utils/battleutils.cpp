@@ -3835,10 +3835,14 @@ inline auto areInLine(uint8 firstEntityWorldAngle, CBattleEntity* anchorEntity, 
  *                                                                       *
  ************************************************************************/
 
+auto IsBotAccount(const CBattleEntity* PEntity) -> bool
+{
+    const auto* PChar = dynamic_cast<const CCharEntity*>(PEntity);
+    return PChar != nullptr && PChar->accid >= BotAccountBase;
+}
+
 auto PlaysBySquadRules(const CBattleEntity* PEntity) -> bool
 {
-    // bot accounts start at 21000000 (modules/custom/cpp/bots.cpp BotAccBase); real players' accounts are below it
-    constexpr uint32 botAccountBase = 21000000;
     if (PEntity == nullptr)
     {
         return false;
@@ -3849,8 +3853,7 @@ auto PlaysBySquadRules(const CBattleEntity* PEntity) -> bool
         return true;
     }
 
-    const auto* PChar = dynamic_cast<const CCharEntity*>(PEntity);
-    return PChar != nullptr && PChar->accid >= botAccountBase && gambits::ContainerOf(const_cast<CBattleEntity*>(PEntity)) != nullptr;
+    return IsBotAccount(PEntity) && gambits::ContainerOf(const_cast<CBattleEntity*>(PEntity)) != nullptr;
 }
 
 auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool

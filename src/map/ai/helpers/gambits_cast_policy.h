@@ -39,7 +39,10 @@ namespace gambits::castpolicy
 // Returns the target to cast on, or nothing when the spell must not start now.
 auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CSpell* PSpell, bool squadRules) -> std::optional<EntityId>;
 
-// a party member whose spells the gate above weighs: a trust, or a character the gambit engine runs
+// a party member whose spells the gate above weighs: a trust, or a character the gambit engine runs.
+// (2026-12-09, unification phase 4: kept on purpose wider than battleutils::PlaysBySquadRules) a retail trust (Kupipi's cures)
+// and the player under !gambits cast from rules too; a squad mate or bot that stopped waiting for them would double their
+// cures and buffs. Narrowing it would change what squad mates do next to retail trusts, so it stays as it was.
 auto IsCompanionCaster(const CBattleEntity* PMember) -> bool;
 
 } // namespace gambits::castpolicy

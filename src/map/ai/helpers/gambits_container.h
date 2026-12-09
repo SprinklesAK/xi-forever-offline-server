@@ -496,6 +496,14 @@ public:
     uint16                    tp_value{};
 
 private:
+    // XI: Forever Offline (2026-12-09, unification phase 4) the engine's own companion features (the reaction pass, the TP rule
+    // hold, a party request's hold, the out-of-place wait, leaving Protectra to a higher tier) run for a squad mate and for every
+    // character the engine runs (a bot, the player under !gambits). Reach and area sizes follow m_Host->SquadRules() instead
+    // (battleutils::PlaysBySquadRules: never the real player)
+    auto CompanionRules() const -> bool
+    {
+        return m_Host->SquadRules() || POwner->objtype == TYPE_PC;
+    }
     auto InRole(const CBattleEntity* PMember, uint8 bit) const -> bool; // XI: Forever Offline: role bit 1 tank, 2 melee, 4 caster, 8 ranged
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)

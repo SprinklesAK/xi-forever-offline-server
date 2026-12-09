@@ -198,6 +198,10 @@ auto IsSquadPositionFree(const CBattleEntity* PEntity) -> bool;
 // XI: Forever Offline (unified gambits): plays by the squad's rules (reach, area, role songs and rolls, position-free
 // abilities): a squad mate, or a bot character the gambit engine runs. Never a real player (also not with !gambits on).
 auto PlaysBySquadRules(const CBattleEntity* PEntity) -> bool;
+// XI: Forever Offline: bot players' accounts start here (modules/custom/cpp/bots.cpp makes them); real players' are below it
+constexpr uint32 BotAccountBase = 21000000;
+// a character on a bot account (a bot player; never a real player, never a trust)
+auto IsBotAccount(const CBattleEntity* PEntity) -> bool;
 auto IsBehindForSneakAttack(CBattleEntity* PAttacker, CBattleEntity* PDefender) -> bool;
 
 auto HasNinjaTool(CBattleEntity* PEntity, CSpell* PSpell, bool ConsumeTool) -> bool;

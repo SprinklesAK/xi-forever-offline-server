@@ -187,6 +187,29 @@ inline auto PartyReach(const bool squadMate, const std::optional<SpellReach>& sp
     return std::clamp(castable, InheritedPartyReach, TrustCastLimit - TrustCastMargin);
 }
 
+// XI: Forever Offline (2026-12-09, unification phase 4) the player under !gambits keeps a player's reach: a spell cast on a party
+// member reaches its own range plus both hitboxes (CMagicState::CanCastSpell for a player), a self-only spell its radius (or the
+// caster only); anything else the inherited 15 yalms
+inline auto PlayerPartyReach(const std::optional<SpellReach>& spell, const float casterHitbox, const float memberHitbox) -> float
+{
+    if (!spell.has_value())
+    {
+        return InheritedPartyReach;
+    }
+
+    if (spell->selfOnly)
+    {
+        return std::max(spell->radius, 0.0f);
+    }
+
+    if (spell->range <= 0.0f)
+    {
+        return InheritedPartyReach;
+    }
+
+    return spell->range + std::max(casterHitbox, 0.0f) + std::max(memberHitbox, 0.0f);
+}
+
 // 3D distance test, the same measure as distance() in common/utils.h (vertical separation counts)
 template <typename Position>
 auto WithinReach(const Position& a, const Position& b, const float reach) -> bool
