@@ -75,5 +75,50 @@ check(parse('pro4') == nil, '"pro4": buff shorthand is not added')
 check(parse('c4 is great') == nil, '"c4 is great": a word of chat makes the line conversation')
 check(parse('cure 4') ~= nil and parse('cure 4').tiers.cure == 4, '"cure 4": as before')
 
+-- "tele" alone: a White Mage of the party asks which teleport (through the dispatcher); without one the line stays chat
+xi.job = { WHM = 3, WAR = 1 }
+local said = {}
+local player =
+{
+    getPartyWithTrusts = function()
+        return {}
+    end,
+
+    printToPlayer = function(_, text, _, who)
+        said[#said + 1] = { text = text, who = who }
+    end,
+}
+local function member(name, job)
+    return
+    {
+        getMainJob = function()
+            return job
+        end,
+
+        getPacketName = function()
+            return name
+        end,
+
+        getObjType = function()
+            return xi.objType.TRUST
+        end,
+    }
+end
+
+local party = { member('Wara', xi.job.WAR), member('Wima', xi.job.WHM) }
+R.more = function()
+    return true
+end
+
+R.members = function()
+    return party
+end
+
+check(R.dispatch(player, 'tele') == true and #said == 1 and said[1].who == 'Wima' and said[1].text:find('Holla') ~= nil,
+    '"tele": the White Mage asks which teleport')
+check(R.dispatch(player, 'Teleport!') == true and #said == 2, '"Teleport!": asks too')
+party = { member('Wara', xi.job.WAR) }
+check(R.dispatch(player, 'tele') == false and #said == 2, '"tele" with no White Mage: left as chat')
+
 io.write(string.format('test_request_shorthand: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

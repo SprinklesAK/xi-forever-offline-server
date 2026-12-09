@@ -188,6 +188,10 @@ R.LINES.far = {
 R.LINES.deferfail = {
     'No {spell} after all: {why}.',
 }
+-- (2026-12-09, shorthand list) "tele" alone names no place: a White Mage of the party asks which one
+R.LINES.whichtele = {
+    'Which teleport? Holla, Dem, Mea, Yhoat, Altep or Vahzl.',
+}
 R.WHY_TEXT = { [1] = 'I could not get close enough', [2] = 'I could not get there in time', [3] = 'a fight started',
                [4] = 'the target changed (gone, up again, or in another area)', [5] = 'not enough MP, or it is still recasting',
                [6] = 'I was busy with something else when I got there' }
@@ -1031,6 +1035,18 @@ function R.dispatch(player, text)
     })
 
     if intent == nil then
+        local word = norm(text)
+        if word ~= 'tele' and word ~= 'teleport' then
+            return false
+        end
+
+        for _, member in ipairs(mates) do
+            if member:getMainJob() == xi.job.WHM then
+                say(player, member, 'whichtele')
+                return true
+            end
+        end
+
         return false
     end
 
