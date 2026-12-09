@@ -29,7 +29,7 @@ local PATTERNS =
 -- they ask the member layer (members.idOf / ownerOf / carried) instead of the trust
 local BASELINE =
 {
-    ['squad.lua'] = 10, ['squad_actions.lua'] = 0, ['squad_bag_gear.lua'] = 0,
+    ['squad.lua'] = 9, ['squad_actions.lua'] = 0, ['squad_bag_gear.lua'] = 0,
     ['squad_bag_items.lua'] = 0, ['squad_bags.lua'] = 0, ['squad_bard_walk.lua'] = 0, ['squad_chain.lua'] = 0,
     ['squad_ciphers.lua'] = 0, ['squad_item_rule.lua'] = 0, ['squad_jobs.lua'] = 0, ['squad_juice.lua'] = 0,
     ['squad_logic.lua'] = 2, ['squad_meals.lua'] = 5, ['squad_meds.lua'] = 0, ['squad_mount.lua'] = 0,

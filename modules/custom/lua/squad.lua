@@ -5661,8 +5661,9 @@ function SQUAD_IDLEFUN.pickSpot(mob, master, stay)
     local cx, cz = dec(master:getLocalVar('SQUAD_RING_X')), dec(master:getLocalVar('SQUAD_RING_Z'))
     local now = os.time()
     local others = {}
-    -- TODO(member layer): bots have no idle ring spot (SQUAD_RING_SX/SZ); their places are not avoided until they join the ring
-    for _, other in ipairs(squadTrusts(master)) do
+    -- (2026-12-09, unification phase 4c) every member here, squad mates and bots (a bot takes its ring spot too:
+    -- SQUAD_IDLEFUN.botRing), so no two pick the same place
+    for _, other in ipairs(require('modules/custom/lua/squad_members').here(master)) do
         if other:getID() ~= mob:getID() then
             local ox, oz = other:getLocalVar('SQUAD_RING_SX'), other:getLocalVar('SQUAD_RING_SZ')
             if ox ~= 0 and oz ~= 0 and other:getLocalVar('SQUAD_RING') > now then
@@ -5723,6 +5724,36 @@ function SQUAD_IDLEFUN.pickSpot(mob, master, stay)
     end
 
     mob:setLocalVar('SQUAD_RING_FACE', face + 1)
+end
+
+-- (2026-12-09, unification phase 4c) a bot of your party in the idle ring, as a squad mate (SQUAD_IDLEFUN.tick): while you stand
+-- still (Idle on, out of every fight, no camp) it joins at its own moment, takes its own spot in the loose group (pickSpot, clear
+-- of every member) and keeps its SQUAD_RING. Called by bots.lua out of a fight. Its spot { x, z } while it is in the ring, else
+-- nil (it follows you). now: os.time() of the caller.
+function SQUAD_IDLEFUN.botRing(bot, master, now)
+    if not bot:isAlive() or master:getLocalVar('SQUAD_GATHER') > now then
+        return nil
+    end
+
+    SQUAD_IDLEREST.playerStill(master, now) -- (a party without squad mates: nobody else keeps SQUAD_STILL_AT)
+    local stillAt = master:getLocalVar('SQUAD_STILL_AT')
+    local stillFor = stillAt > 0 and now - stillAt or 0
+    SQUAD_IDLEFUN.ringTick(master, now, stillAt, stillFor)
+    if
+        master:getLocalVar('SQUAD_RING') <= now or
+        now < SQUAD_IDLEFUN.joinAt(bot, now, stillAt, false)
+    then
+        return nil
+    end
+
+    if bot:getLocalVar('SQUAD_RING') <= now or bot:getLocalVar('SQUAD_RING_PICK_FOR') ~= stillAt then
+        bot:setLocalVar('SQUAD_RING_PICK_FOR', stillAt)
+        bot:setLocalVar('SQUAD_RING_SINCE', now)
+        SQUAD_IDLEFUN.pickSpot(bot, master, true)
+    end
+
+    bot:setLocalVar('SQUAD_RING', now + SQUAD_IDLEFUN.RING_SEC)
+    return { x = SQUAD_IDLEREST.dec(bot:getLocalVar('SQUAD_RING_SX')), z = SQUAD_IDLEREST.dec(bot:getLocalVar('SQUAD_RING_SZ')) }
 end
 
 function SQUAD_IDLEFUN.emote(mob, list)

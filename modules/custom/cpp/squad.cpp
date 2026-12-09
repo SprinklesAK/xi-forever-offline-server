@@ -69,6 +69,9 @@
 #include "map/ai/helpers/gambits_container.h"
 #include "map/ai/helpers/squad_cast_approach.h"
 #include "map/ai/helpers/squad_engage.h"
+#include "map/ai/helpers/squad_follow.h"
+#include "map/ai/helpers/squad_position.h"
+#include "map/ai/helpers/squad_spacing.h"
 #include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
 #include "map/ai/helpers/pathfind/path_builder.h" // (SquadPathLength)
@@ -2356,6 +2359,116 @@ auto squadEngageDelayPassed(CLuaBaseEntity* member, CLuaBaseEntity* monster) -> 
     return squad::engage::EngageDelayPassed(PMember, engageBattle(monster), timer::now());
 }
 
+// XI: Forever Offline (2026-12-09, unification phase 4c) the party's spacing service (squad_spacing.h, squad_follow.h), the same
+// spots and distances a squad mate's controller takes, for bots.lua: a bot's chosen position, its camp hold spot and its follow
+// distance.
+
+// Lua: SquadPositionSpot(player, member, monster, melee, distance) -> { x, y, z, slack } where the member stands for its chosen
+// position (!squad position behind | ta | withyou) fighting this monster, or nil for its usual place (no choice, the monster is on
+// it, it fights another monster, the tank would be out of a heal's reach). melee: it fights next to the monster, else at
+// `distance`. The member's SQUAD_POS_STATE / SQUAD_POS_ARC are kept as a squad mate's (said by !squad position <bot>).
+auto squadPositionSpot(CLuaBaseEntity* player, CLuaBaseEntity* member, CLuaBaseEntity* monster, const bool melee, const float dist) -> sol::object
+{
+    namespace sp  = squad::position;
+    auto* PMaster = engageChar(player);
+    auto* PMember = engageBattle(member);
+    auto* PTarget = engageBattle(monster);
+    if (PMaster == nullptr || PMember == nullptr || PTarget == nullptr)
+    {
+        return sol::lua_nil;
+    }
+
+    PMember->SetLocalVar("SQUAD_POS_RANGED", static_cast<uint32>(!melee)); // (the peers of the party read it: squad_spacing.cpp ChosenSpot)
+    const auto mode = static_cast<int32>(PMember->GetLocalVar("SQUAD_POSITION"));
+    if (mode != sp::Behind && mode != sp::TaPartner && mode != sp::WithYou)
+    {
+        PMember->SetLocalVar("SQUAD_POS_STATE", sp::StateNone);
+        return sol::lua_nil;
+    }
+
+    const float radius = [&]
+    {
+        if (melee)
+        {
+            return sp::MeleeRadius(PMember->GetMeleeRange(PTarget));
+        }
+
+        return dist;
+    }();
+
+    // (2026-12-04, Discord Jaymz) the monster on a Behind / TA partner member: it stays where it fights (squad_position.h)
+    const float reach = [&]
+    {
+        if (melee)
+        {
+            return PMember->GetMeleeRange(PTarget);
+        }
+
+        return radius + sp::RangedSlack;
+    }();
+    if (sp::HoldsWhileHated(mode, PTarget->GetBattleTarget() == PMember, distance(PMember->loc.p, PTarget->loc.p), reach))
+    {
+        PMember->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
+        return sol::lua_nil;
+    }
+
+    const auto chosen = squad::spacing::ChosenSpot(PMaster, PMember, PTarget, melee, radius);
+    PMember->SetLocalVar("SQUAD_POS_STATE", static_cast<uint32>(chosen.state));
+    if (!chosen.spot.has_value())
+    {
+        return sol::lua_nil;
+    }
+
+    if (chosen.state != sp::StateWithYou)
+    {
+        PMember->SetLocalVar("SQUAD_POS_ARC", chosen.arc);
+    }
+
+    auto out     = ::lua.create_table();
+    out["x"]     = chosen.spot->x;
+    out["y"]     = chosen.spot->y;
+    out["z"]     = chosen.spot->z;
+    out["slack"] = chosen.slack;
+    return out;
+}
+
+// Lua: SquadCampSpot(member, x, y, z) -> x, y, z: the member's hold spot at the camp (x, y, z), one of the party's five
+// (squad_spacing.h CampSpot), the one a squad mate in its place would hold. Not checked for walkable ground.
+auto squadCampSpot(CLuaBaseEntity* member, const float x, const float y, const float z) -> std::tuple<float, float, float>
+{
+    auto* PMember = engageBattle(member);
+    if (PMember == nullptr)
+    {
+        return { x, y, z };
+    }
+
+    position_t camp = PMember->loc.p;
+    camp.x          = x;
+    camp.y          = y;
+    camp.z          = z;
+    const auto spot = squad::spacing::CampSpot(PMember, camp);
+    return { spot.x, spot.y, spot.z };
+}
+
+// Lua: SquadFollowDistance(player, gather) -> how far behind the one it follows a bot keeps (squad_follow.h: !squad follow close
+// | normal | far; gather: the squad closes up for an area spell)
+auto squadFollowDistance(CLuaBaseEntity* player, const bool gather) -> float
+{
+    namespace sf = squad::follow;
+    if (gather)
+    {
+        return sf::FirstFollow;
+    }
+
+    auto* PChar = engageChar(player);
+    if (PChar == nullptr)
+    {
+        return sf::OtherFollow;
+    }
+
+    return sf::OtherFollow * sf::StyleScale(charutils::GetCharVar(PChar, "SQUAD_FOLLOW"));
+}
+
 // Lua: SquadFoesOn(mate) -> how many monsters fighting the party within 30 yalms of the mate have the mate as their target
 // (F18, 2026-11-27: a mate only rests in a fight with nothing on it)
 auto squadFoesOn(CLuaBaseEntity* mate) -> int32
@@ -2670,6 +2783,10 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadCampFightRadius", squadCampFightRadius);
         ::lua.set_function("SquadJoinsFight", squadJoinsFight);
         ::lua.set_function("SquadEngageDelayPassed", squadEngageDelayPassed);
+        // (2026-12-09, unification phase 4c) the party's spacing service: chosen positions, camp spots, follow distance (squad_spacing.h)
+        ::lua.set_function("SquadPositionSpot", squadPositionSpot);
+        ::lua.set_function("SquadCampSpot", squadCampSpot);
+        ::lua.set_function("SquadFollowDistance", squadFollowDistance);
         // (2026-11-27, feedback batch B7-F24) marker: this xi_map has condition subjects (F22), ERASABLE (F20), the ENEMY_ADD target
         // (F21), the burst tier cap (F10), WAKE / rest in fights (F18) and the chat cast results far / approach / stepin (B9, B11)
         ::lua.set_function("SquadCondSubjectEngine", []() -> int32 { return 1; });

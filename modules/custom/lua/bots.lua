@@ -110,6 +110,37 @@ local function thiefMove(bot, spot)
     end
 end
 
+-- (2026-12-09, unification phase 4c) !squad position <bot> behind | ta | withyou: the spot the party's spacing service gives it
+-- (SquadPositionSpot, the squad mates' own choice: the arc behind the monster and the TA partner spot are shared with the mates,
+-- With you counts both kinds). True while it has such a spot (it walks there once more than the spot's slack away); false: its
+-- usual place (no choice, the monster is on it, another monster, the tank out of a heal's reach). dist: a caster's distance.
+local function positionTurn(bot, leader, target, melee, dist)
+    local positionSpot = rawget(_G, 'SquadPositionSpot')
+    if
+        positionSpot == nil or
+        leader == nil or
+        target == nil or
+        not target:isAlive()
+    then
+        return false
+    end
+
+    local spot = positionSpot(leader, bot, target, melee, dist or 0)
+    if spot == nil then
+        return false
+    end
+
+    local bp = bot:getPos()
+    if
+        (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2 > spot.slack ^ 2 and
+        not xi.bots.isCasting(bot)
+    then
+        thiefMove(bot, spot)
+    end
+
+    return true
+end
+
 xi.bots.thiefTurn = function(bot, target, leader)
     if type(BotMoveTo) ~= 'function' or type(BotAbility) ~= 'function' or target == nil or not target:isAlive() then
         return false
@@ -166,8 +197,14 @@ xi.bots.thiefTurn = function(bot, target, leader)
 
     -- (2026-12-06, parity audit gap 4) !squad position <bot> behind | ta, as for a squad mate: always behind the target, or
     -- your Trick Attack partner spot
+    -- (2026-12-09, unification phase 4c) the spot the party's spacing service gives it (positionTurn: the arc and the TA partner
+    -- spot shared with the squad mates); on an older map server its own spot as before
     local pos = bot:getLocalVar('SQUAD_POSITION')
-    if pos == 1 or pos == 2 then
+    if (pos == 1 or pos == 2) and rawget(_G, 'SquadPositionSpot') ~= nil then
+        if positionTurn(bot, leader, target, true) and lvl < 15 then
+            return true
+        end
+    elseif pos == 1 or pos == 2 then
         local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
         if spot and not (tank ~= nil and tank:getID() == id) then
             thiefMove(bot, spot)
@@ -988,15 +1025,38 @@ local function campTarget(leader, c, st)
     return nil
 end
 
--- its own spot around the camp (so a few bots don't stand inside each other)
+-- its own spot around the camp (so a few bots don't stand inside each other). (2026-12-09, unification phase 4c) its slot among
+-- the party's five camp spots (SquadCampSpot, squad_spacing.h), the one a squad mate in its place holds, so a mate and a bot never
+-- share one; a new slot (a member came or left) is taken at once. Where that spot is no walkable ground, or on an older map
+-- server, a random walkable spot 2-4 yalms out as before.
 local function campSpot(bot, st, c)
-    if not st.campSpot or st.campSpot.zone ~= c.zone or st.campSpot.cx ~= c.x or st.campSpot.cz ~= c.z then
+    local campSpotOf = rawget(_G, 'SquadCampSpot')
+    local slot = nil
+    if campSpotOf ~= nil then
+        local x, y, z = campSpotOf(bot, c.x, c.y, c.z)
+        slot = { x = x, y = y, z = z }
+    end
+
+    if
+        not st.campSpot or
+        st.campSpot.zone ~= c.zone or
+        st.campSpot.cx ~= c.x or
+        st.campSpot.cz ~= c.z or
+        (slot and (st.campSpot.sx ~= slot.x or st.campSpot.sz ~= slot.z))
+    then
         -- (2026-11-19, Impending Descent: still no rest at camp) a random spot could be inside a rock or off the
         -- navmesh; the bot then walked at it for ever and never counted as there, so it never sat. Only walkable spots
         -- now (else the camp spot itself), and campStuck() below settles a bot that can't get any closer.
         local zone = bot:getZone()
         local spot = nil
-        for _ = 1, 8 do
+        if
+            slot and
+            (not zone or not zone.isNavigablePoint or zone:isNavigablePoint(slot))
+        then
+            spot = slot
+        end
+
+        for _ = 1, spot and 0 or 8 do
             local a, r = math.random() * 2 * math.pi, 2 + math.random() * 2
             local p = { x = c.x + math.cos(a) * r, y = c.y, z = c.z + math.sin(a) * r }
             if not zone or not zone.isNavigablePoint or zone:isNavigablePoint(p) then
@@ -1006,7 +1066,7 @@ local function campSpot(bot, st, c)
         end
 
         spot = spot or { x = c.x, y = c.y, z = c.z }
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z }
+        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z, sx = slot and slot.x, sz = slot and slot.z }
         st.campNear, st.campStuck = nil, 0
     end
 
@@ -1619,9 +1679,26 @@ think = function(bot, token)
                     if xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
                         xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...)
                     elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
-                        BotFollow(id, leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
+                        -- (unified gambits: !squad position <bot> withyou) (2026-12-09, unification phase 4c) its own spot next to
+                        -- you, counted with the mates set to With you (positionTurn); on an older map server 2.5 yalms from you
+                        if not positionTurn(bot, leader, target, false) then
+                            BotFollow(id, leader, 2.5)
+                        end
                     else
-                        xi.bots.casterTurn(bot, st, target, partyPlay.standOff and partyPlay.standOff(bot))
+                        -- (2026-12-09, unification phase 4c) !squad position <bot> behind | ta for a caster: its spot in the
+                        -- casters' arc behind the monster, at its distance, as a squad mate caster's (positionTurn); else its usual
+                        -- place (xi.bots.casterTurn)
+                        local keep = partyPlay.standOff and partyPlay.standOff(bot)
+                        local space = rawget(_G, 'SQUAD_SPACE')
+                        local row = (space and space.rowFor and space.rowFor(bot:getMainJob())) or
+                            xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default
+                        if
+                            bot:getLocalVar('SQUAD_POSITION') == 0 or
+                            (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0) or
+                            not positionTurn(bot, leader, target, false, keep or row[1])
+                        then
+                            xi.bots.casterTurn(bot, st, target, keep)
+                        end
                     end
                 end
             else
@@ -1633,9 +1710,12 @@ think = function(bot, token)
                     st.attacking = BotAttack(id, target) and target:getID() or nil
                 end
 
-                -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
+                -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate);
+                -- (2026-12-09, unification phase 4c) on its own spot there, counted with the mates set to With you (positionTurn)
                 if bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
-                    BotFollow(id, leader, 2.5)
+                    if not positionTurn(bot, leader, target, true) then
+                        BotFollow(id, leader, 2.5)
+                    end
                 elseif
                     not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP)
                 then
@@ -1775,9 +1855,41 @@ think = function(bot, token)
                     xi.bots.stepIn(bot, leader)
                 else
                     -- (2026-12-06, parity audit gap 9) !squad follow close | far (SQUAD_FOLLOW 1 / 2), as the mates: 0.7x / 1.8x
-                    local style = leader:getCharVar('SQUAD_FOLLOW')
-                    local dist = (style == 1 and 2.1) or (style == 2 and 5.4) or 3
-                    BotFollow(id, leader, leader:getLocalVar('SQUAD_GATHER') > os.time() and 1.5 or dist)
+                    -- (2026-12-09, unification phase 4c) the distances are the squad mates' own (squad_follow.h through
+                    -- SquadFollowDistance); and while you stand still with Idle on, it takes its own spot in the idle ring with the
+                    -- squad mates (SQUAD_IDLEFUN.botRing, squad.lua), not the follow line
+                    local now = os.time()
+                    local gather = leader:getLocalVar('SQUAD_GATHER') > now
+                    local followDistance = rawget(_G, 'SquadFollowDistance')
+                    local dist = followDistance and followDistance(leader, gather)
+                    if dist == nil then
+                        local style = leader:getCharVar('SQUAD_FOLLOW')
+                        dist = (gather and 1.5) or (style == 1 and 2.1) or (style == 2 and 5.4) or 3
+                    end
+
+                    local idleFun = rawget(_G, 'SQUAD_IDLEFUN')
+                    local ring = nil
+                    if
+                        idleFun and
+                        idleFun.botRing and
+                        not (BotIsBot and BotIsBot(leader:getID()))
+                    then
+                        ring = idleFun.botRing(bot, leader, now)
+                    end
+
+                    if ring == nil then
+                        BotFollow(id, leader, dist)
+                    else
+                        local bp = bot:getPos()
+                        if
+                            (bp.x - ring.x) ^ 2 + (bp.z - ring.z) ^ 2 > 1 and
+                            (not BotIsMoving(id) or now >= (st.ringMoveAt or 0))
+                        then
+                            local walk = BotCombatMoveTo or BotMoveTo
+                            st.ringMoveAt = now + 3
+                            walk(id, ring.x, bp.y, ring.z)
+                        end
+                    end
                 end
             else
                 BotStop(id)
