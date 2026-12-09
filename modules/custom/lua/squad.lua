@@ -1329,7 +1329,9 @@ function SQUAD_CAMPX.topUp(player, c, member)
     c.topUpAt[id] = now + SQUAD_CAMPX.TOP_UP_EVERY
     local name = member:getObjType() == xi.objType.PC and member:getName() or member:getPacketName()
     local text = id == player:getID() and 'cure me' or ('cure ' .. tostring(name))
-    local ok, taken = pcall(req.pre, player, text, false)
+    -- (2026-12-09, one chat pipeline) the dispatcher itself (R.pre is the chat line's entry): the best fitting member cures,
+    -- a squad mate or a bot of the party
+    local ok, taken = pcall(req.dispatch or req.pre, player, text, false)
     return ok and taken == true
 end
 SQUAD_CAMPX.GEAR_LIST_MAX = 150 -- (2026-12-01) the most pieces !squad gearlist sends for one slot (it was 40)
