@@ -1521,7 +1521,8 @@ think = function(bot, token)
         -- following, engaging and keeping its range, as a mate does; it lets go of a fight you are not in
         -- (the switch value is the truth, as squad_actions.lua reads it for a mate: SQUAD_SW_<its id> = 1 is "all off")
         -- (Gambits-only plan, N4) the switches are gone: only SQUAD_IDLE (the idle rest) stops it now
-        if bot:getLocalVar('SQUAD_IDLE') == 1 then
+        -- (2026-12-09, unification audit bug 9) any value but 0 is idle, as a squad mate's controller reads it
+        if bot:getLocalVar('SQUAD_IDLE') ~= 0 then
             if bot:isEngaged() and not leader:isEngaged() then
                 BotAttackOff(id)
             end
