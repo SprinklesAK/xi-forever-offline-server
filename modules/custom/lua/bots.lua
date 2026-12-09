@@ -3477,7 +3477,109 @@ local function requestArea(casterId, playerId, spellId, spellName, started, atte
     end)
 end
 
-local function spellRequest(player, text)
+-- (2026-12-09, one chat pipeline, step 1) the squad's request parser reads the line for the bots too (squad_requests.lua
+-- R.parse with squad_requests_data.lua): the same words, shorthand ("snk", "d2", "prot"), tiers ("cure 4", "cure iv"),
+-- bundles ("stealth"), status phrases ("im poisoned") and targets ("all haste", "haste all", "cure Lina") as the mates.
+-- Each request it finds is handed to the bots' runner as the spell's own name with its target ("cure iv all",
+-- "raise Tatako"). No tier asked: the best tier a bot of the party knows, as a mate tries its best tier first. nil when
+-- the parser finds no request (the line is read as before: a spell or ability by its full name).
+local function squadParserLines(player, text)
+    local okR, SR = pcall(require, 'modules/custom/lua/squad_requests')
+    local okD, d = pcall(require, 'modules/custom/lua/squad_requests_data')
+    if
+        not okR or
+        not okD or
+        type(SR) ~= 'table' or
+        type(SR.parse) ~= 'function' or
+        type(d) ~= 'table'
+    then
+        return nil
+    end
+
+    if type(SR.on) == 'function' and not SR.on(player) then
+        return nil
+    end
+
+    local members, bots = {}, {}
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if member:getZoneID() == player:getZoneID() then
+            members[string.lower(member:getName())] = member
+            if member:getObjType() == xi.objType.TRUST then
+                members[string.lower(member:getPacketName())] = member -- (a squad mate goes by its own name)
+            elseif BotIsBot(member:getID()) then
+                bots[string.lower(member:getName())] = member
+            end
+        end
+    end
+
+    local env =
+    {
+        member = function(word)
+            return members[word]
+        end,
+
+        mate = function(word)
+            return bots[word]
+        end,
+    }
+    local intent = SR.parse(d, text, env)
+    if intent == nil then
+        return nil
+    end
+
+    local casters = {}
+    if intent.asked ~= nil then
+        casters[1] = intent.asked
+    else
+        for _, bot in pairs(bots) do
+            casters[#casters + 1] = bot
+        end
+    end
+
+    local lines = {}
+    for _, key in ipairs(intent.keys) do
+        local fam = d.FAMILIES[key]
+        local name = nil
+        if fam ~= nil and fam.kind ~= 'food' and #(fam.spells or {}) > 0 then
+            name = intent.tiers[key] and fam.spells[intent.tiers[key]] or nil
+            for i = #fam.spells, 1, -1 do
+                local id = name == nil and xi.magic.spell[fam.spells[i]] or nil
+                for _, caster in ipairs(casters) do
+                    if name == nil and id ~= nil and caster:hasSpell(id) then
+                        name = fam.spells[i]
+                    end
+                end
+            end
+
+            name = name or fam.spells[1]
+        end
+
+        if name ~= nil then
+            local words = string.lower(name):gsub('_', ' ')
+            local who = {}
+            if intent.group then
+                who[#who + 1] = 'all'
+            end
+
+            for _, m in ipairs(intent.members) do
+                who[#who + 1] = string.lower(m:getName())
+            end
+
+            if #who == 0 then
+                who[1] = ''
+            end
+
+            for _, target in ipairs(who) do
+                local line = string.format('%s %s %s', intent.asked and string.lower(intent.asked:getName()) or '', words, target)
+                lines[#lines + 1] = line:match('^%s*(.-)%s*$')
+            end
+        end
+    end
+
+    return #lines > 0 and lines or nil
+end
+
+local function spellRequestWords(player, text)
     local words = {}
     -- (v0.3.3, G10) apostrophes disappear, the way the squad mates read a line ("Mage's Ballad" is MAGES_BALLAD; before it was the key MAGE'S_BALLAD)
     local lowered, wordPattern = string.lower(text or ''), "[%a']+"
@@ -3779,6 +3881,22 @@ local function spellRequest(player, text)
     end)
 
     return true
+end
+
+
+-- a party chat line as a spell request: through the squad's parser first (squadParserLines), else word by word as before
+local function spellRequest(player, text)
+    local lines = squadParserLines(player, text)
+    if lines == nil then
+        return spellRequestWords(player, text)
+    end
+
+    local any = false
+    for _, line in ipairs(lines) do
+        any = spellRequestWords(player, line) or any
+    end
+
+    return any
 end
 
 -- (2026-12-06, parity audit: ability requests, as the mates' "provoke", "2hr") a job ability by name ("provoke", "berserk",
