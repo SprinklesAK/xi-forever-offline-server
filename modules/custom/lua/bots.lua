@@ -1066,11 +1066,24 @@ local function campStuck(bot, st, d2)
     return false
 end
 
+-- (2026-12-09, unification phase 4) a pull under way is on the puller as on a squad mate puller (SQUAD_PULL_PHASE 1 out to the
+-- monster, 2 back with it, 0 none; SQUAD_PULL_TARGET its targid): the squad camp leaves that monster to the puller
+-- (CTrustController::CampThreat) and an area spell's step-in does not wait for it (gambits_stepin.cpp Covers)
+local function pullMark(bot, phase, mob)
+    if bot:getLocalVar('SQUAD_PULL_PHASE') == phase and phase == 0 then
+        return
+    end
+
+    bot:setLocalVar('SQUAD_PULL_PHASE', phase)
+    bot:setLocalVar('SQUAD_PULL_TARGET', mob and mob:getTargID() or 0)
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
     if c.pullerBot ~= id or c.paused then
         st.pull = nil
+        pullMark(bot, 0)
         return false
     end
 
@@ -1088,6 +1101,7 @@ local function campPullTurn(bot, st, leader, c)
         end
 
         st.pull = { mob = mob:getID(), since = t, phase = 'go' }
+        pullMark(bot, 1, mob)
         if xi.squad.campCountPull then
             pcall(xi.squad.campCountPull, leader)
         end
@@ -1103,6 +1117,7 @@ local function campPullTurn(bot, st, leader, c)
         end
 
         st.pull, st.pullNext = nil, t + 10
+        pullMark(bot, 0)
         BotMoveTo(id, c.x, c.y, c.z)
         return false
     end
@@ -1112,6 +1127,7 @@ local function campPullTurn(bot, st, leader, c)
             mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
         then
             st.pull, st.pullNext = nil, t + 5 -- (someone else got it)
+            pullMark(bot, 0)
             return false
         end
 
@@ -1124,6 +1140,7 @@ local function campPullTurn(bot, st, leader, c)
         if mob:isEngaged() then
             BotAttackOff(id)
             p.phase = 'back'
+            pullMark(bot, 2, mob)
         elseif partyPlay and partyPlay.pullOpen then
             -- (unified AI, B10) it opens as a squad mate puller: your opener for it, Provoke, a pull spell, a real ranged weapon
             if not partyPlay.pullOpen(bot, leader, mob, p) then
@@ -1159,6 +1176,7 @@ local function campPullTurn(bot, st, leader, c)
 
     if nearCamp(c, bot, 4) then
         st.pullMob, st.pull, st.pullNext = p.mob, nil, t + 8 -- (the camp fight takes over)
+        pullMark(bot, 0)
         return false
     end
 

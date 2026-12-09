@@ -464,6 +464,12 @@ public:
     {
         return m_Host->Master();
     }
+    // XI: Forever Offline (unified gambits): the owner's spells (a trust's mob spell list, a character's learned spells);
+    // public since 2026-12-09, so the engine of one member can ask what another member can cast (ContainerOf(member))
+    auto Spells() const -> CMobSpellContainer*
+    {
+        return m_Host->Spells();
+    }
     // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
     // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
     CBattleEntity* WakeTarget = nullptr;
@@ -559,12 +565,6 @@ private:
     // and the mate has a rule that reacts to that: run the rules on this tick (every tick until the mate acts), not at the
     // next 2-3 s pass. busy: the mate is in an action state now
     auto ReactionPassDue(bool busy) -> bool;
-
-    // XI: Forever Offline (unified gambits): the owner's spells (a trust's mob spell list, a character's learned spells)
-    auto Spells() const -> CMobSpellContainer*
-    {
-        return m_Host->Spells();
-    }
 
     CBattleEntity*                POwner;
     std::unique_ptr<IGambitsHost> m_Host; // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions

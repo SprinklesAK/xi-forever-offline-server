@@ -301,14 +301,18 @@ auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
         return PFocus;
     }
 
+    // (2026-12-09, unification phase 4) every puller of the party: a bot puller marks its pull as a squad mate does (bots.lua
+    // pullMark), so the camp no longer runs out to the monster a bot is bringing in
     std::vector<uint16> pulling;
-    for (const auto* PTrust : PMaster->PTrusts)
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
     {
-        if (PTrust != nullptr && PTrust->GetLocalVar("SQUAD_PULL_PHASE") != 0 && PTrust->GetLocalVar("SQUAD_PULL_TARGET") != 0)
+        if (PMember != nullptr && PMember->GetLocalVar("SQUAD_PULL_PHASE") != 0 && PMember->GetLocalVar("SQUAD_PULL_TARGET") != 0)
         {
-            pulling.push_back(static_cast<uint16>(PTrust->GetLocalVar("SQUAD_PULL_TARGET")));
+            pulling.push_back(static_cast<uint16>(PMember->GetLocalVar("SQUAD_PULL_TARGET")));
         }
-    }
+    });
+    // clang-format on
 
     for (auto* PFoe : PartyFoes(PMaster, camp, campFightRadius(PMaster)))
     {
@@ -899,22 +903,24 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
             }
         }
 
-        for (auto* POther : PMaster->PTrusts)
+        // (2026-12-09, unification phase 4) another member's fight there: a squad mate's, a trust's, or an engine-run bot's (the
+        // trusts in the same order as before)
+        // clang-format off
+        PMaster->ForPartyWithTrusts([&](CBattleEntity* POther)
         {
-            if (PFight != nullptr)
+            if (PFight != nullptr || POther == nullptr || POther == POwner || POther == PMaster ||
+                (POther->objtype != TYPE_TRUST && gambits::ContainerOf(POther) == nullptr) || !POther->PAI->IsEngaged())
             {
-                break;
+                return;
             }
 
-            if (POther != nullptr && POther != POwner && POther->PAI->IsEngaged())
+            auto* PTarget = POther->GetBattleTarget();
+            if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
             {
-                auto* PTarget = POther->GetBattleTarget();
-                if (PTarget && !PTarget->isDead() && distance(PTarget->loc.p, camp) <= campFightRadius(PMaster))
-                {
-                    PFight = PTarget;
-                }
+                PFight = PTarget;
             }
-        }
+        });
+        // clang-format on
 
         // (B1, 2026-11-25) a link or a monster's pet still on the party after the pulled one died, with your weapon away and
         // nobody else on it: it is the camp's fight too. In follow mode this is not done: there the fight still starts from
@@ -1826,6 +1832,12 @@ void CTrustController::Declump(const CCharEntity* PMaster, const CBattleEntity* 
         if (POtherTrust == POwner)
         {
             seenSelf = true;
+            continue;
+        }
+
+        // (2026-12-09, audit bug 6) as every other trust loop here: an empty slot, or a trust being taken down, is passed over
+        if (POtherTrust == nullptr || POtherTrust->PAI == nullptr || POtherTrust->PAI->PathFind == nullptr)
+        {
             continue;
         }
 

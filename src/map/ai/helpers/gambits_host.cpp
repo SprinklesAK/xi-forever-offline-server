@@ -23,6 +23,7 @@
 
 #include "gambits_container.h"
 
+#include "ability.h"
 #include "ai/ai_container.h"
 #include "ai/controllers/gambit_char_controller.h"
 #include "ai/controllers/trust_controller.h"
@@ -108,9 +109,17 @@ public:
         return m_PTrust->SpellContainer;
     }
 
+    // (2026-12-09, audit bug 5) the same test as IsAbilityOnRecast, as for a character: a squad mate's shared recast group
+    // and charges count here too (before, only the ability's own id: Quick Draw, Stratagems, Ready ... looked ready)
     auto HasAbilityRecast(const uint16 abilityId) const -> bool override
     {
-        return m_PTrust->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityId), 0s);
+        CAbility* PAbility = ability::GetAbility(abilityId);
+        if (PAbility == nullptr)
+        {
+            return m_PTrust->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityId), 0s);
+        }
+
+        return m_PTrust->IsAbilityOnRecast(PAbility);
     }
 
     auto IsAbilityOnRecast(CAbility* PAbility) const -> bool override

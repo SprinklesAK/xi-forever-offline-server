@@ -3795,23 +3795,32 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> 
         return false;
     }
 
-    for (auto* PEntity : PMaster->PTrusts)
+    // (2026-12-09, unification phase 4) every member that plays by the squad's rules, bots included: a WHM bot with Protectra
+    // IV is waited for as a squad mate with it is (the spells it can cast now: its engine's host)
+    bool higher = false;
+    // clang-format off
+    PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
     {
-        auto* PMate = dynamic_cast<CMobEntity*>(PEntity);
-        if (PMate == nullptr || PMate == POwner || PMate->GetLocalVar("SQUAD_ID") == 0 || !PMate->isAlive() ||
-            PMate->SpellContainer == nullptr || distance(PMate->loc.p, POwner->loc.p) > 20.0f)
+        if (higher || PMember == nullptr || PMember == POwner || !PMember->isAlive() || !battleutils::PlaysBySquadRules(PMember) ||
+            distance(PMember->loc.p, POwner->loc.p) > 20.0f)
         {
-            continue;
+            return;
         }
 
-        if (const auto best = PMate->SpellContainer->GetBestAvailable(family);
-            best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
+        auto* PContainer = ContainerOf(PMember);
+        if (PContainer == nullptr || PContainer->Spells() == nullptr)
         {
-            return true;
+            return;
         }
-    }
 
-    return false;
+        if (const auto best = PContainer->Spells()->GetBestAvailable(family); best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
+        {
+            higher = true;
+        }
+    });
+    // clang-format on
+
+    return higher;
 }
 
 // currently only used for Uka Totlihn to determin what samba to use.
@@ -3983,18 +3992,27 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
     {
         HashMap<CBattleEntity*, int> votes;
         int                          best = 0;
-        for (auto* PTrust : PMaster->PTrusts)
+        // (2026-12-09, unification phase 4) every trust and every engine-run character of the party votes: engaged bots count
+        // toward the main target as engaged squad mates do (the trusts come in the same order as before)
+        // clang-format off
+        PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
         {
-            if (PTrust != nullptr && PTrust->PAI->IsEngaged() && PTrust->GetBattleTarget() != nullptr)
+            if (PMember == nullptr || PMember == PMaster || (PMember->objtype != TYPE_TRUST && ContainerOf(PMember) == nullptr))
             {
-                const int n = ++votes[PTrust->GetBattleTarget()];
+                return;
+            }
+
+            if (PMember->PAI->IsEngaged() && PMember->GetBattleTarget() != nullptr)
+            {
+                const int n = ++votes[PMember->GetBattleTarget()];
                 if (n > best)
                 {
                     best  = n;
-                    PMain = PTrust->GetBattleTarget();
+                    PMain = PMember->GetBattleTarget();
                 }
             }
-        }
+        });
+        // clang-format on
     }
 
     const auto now    = static_cast<int64_t>(nowSeconds());
