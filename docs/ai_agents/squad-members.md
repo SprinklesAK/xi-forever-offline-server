@@ -27,6 +27,12 @@ party member, and every squad or Gambits feature has to work for all three unles
   use `entity:playsBySquadRules()` in Lua and `battleutils::PlaysBySquadRules` in C++. Never `objtype == TYPE_TRUST` or
   `isSquadMate()` for a rule.
 - Engine code (`gambits_container.cpp`) asks its host (`gambits_host.h`). It does not cast to `CTrustEntity`, and it does not loop over `PMaster->PTrusts`.
+  - A fact of the owner (out of place, camp centre, resting, walking a path) is a host method; the engine decides with it.
+  - A loop over the other members is `ForPartyWithTrusts`, and what another member's engine knows comes from
+    `gambits::ContainerOf(member)` (its spells: `Spells()`).
+  - Reach and area sizes follow `SquadRules()` (`battleutils::PlaysBySquadRules`: mates and bots, never the player); the engine's
+    own companion features (TP rule hold, request hold, reaction pass) run for every engine-run member.
+  - A bot account is `battleutils::IsBotAccount`; never write 21000000.
 - A feature that is really for squad mates only (calling, gear, bags, ciphers, mounts) says so with the comment
   `(mates only)` on the line.
 - `modules/custom/tests/test_member_layer.lua` fails when a squad or Gambits file gains a trust-only lookup. Keep it green.
