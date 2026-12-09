@@ -21,6 +21,14 @@
 --   members.hereById(player, id, opts) the member here whose settings live under id, else nil
 --   members.whenApplied(player, rec)   when a changed setting reaches it, in words ('now', 'when it is called again' ...)
 --   members.rebuild(player, rec)       a changed setting reaches it at once where it can (a bot: now); returns the words
+--
+-- The behaviour library (2026-12-09, phase 3): the squad's own Summoner, pet command, Puppetmaster and item code runs on the
+-- member's own entity (a squad mate, or a bot of the party), so it asks the member's facts here instead of the trust's:
+--   members.isCharacter(entity)        a bot or you (a character), not a squad mate: real items, real job abilities
+--   members.idOf(entity)               the id its settings live under, from the entity alone (no player needed)
+--   members.ownerOf(entity)            whose settings it plays by: a mate's master, a bot's party leader, you yourself
+--   members.carried(entity)            a character's own main bag: { [itemId] = count } (nil for a mate)
+--   members.useCarried(entity, itemId) a bot uses one such item from its own bag, as a player does: true when it did
 -----------------------------------
 xi = xi or {}
 xi.squad = xi.squad or {}
@@ -294,6 +302,132 @@ function members.rebuild(player, rec)
     end
 
     return members.whenApplied(player, rec)
+end
+
+-- (2026-12-09, behaviour library) a character member: a bot player of the party, or you with !gambits on. It has its own
+-- bags and uses real job abilities; a squad mate (a trust) has neither.
+function members.isCharacter(entity)
+    local ok, yes = pcall(function()
+        return entity:getObjType() == xi.objType.PC
+    end)
+
+    return ok and yes == true
+end
+
+-- the member's settings id from the entity alone (the engine's listeners and ticks hand over nothing else): a mate's mate id,
+-- a bot's character id, xi.squad.MEMBER_ID_ME for you; 0 for anyone else
+function members.idOf(entity)
+    local ok, id = pcall(function()
+        return entity:getLocalVar('SQUAD_ID')
+    end)
+
+    if ok and (id or 0) ~= 0 then
+        return id
+    end
+
+    if not members.isCharacter(entity) then
+        return 0
+    end
+
+    if BotIsBot ~= nil and BotIsBot(entity:getID()) then
+        return entity:getID()
+    end
+
+    return xi.squad.MEMBER_ID_ME or 0
+end
+
+-- whose settings the member plays by (SQUAD_AVATAR_<id>, SQUAD_SMN_<id> ... live on that character): a mate's master; a bot's
+-- party leader while the gambit engine runs it (bots_party.lua keeps the leader's id in GAMBIT_LEADER; a bot hunting alone
+-- is its own leader); you for yourself. nil when there is none.
+function members.ownerOf(entity)
+    if not members.isCharacter(entity) then
+        local ok, master = pcall(function()
+            return entity:getMaster()
+        end)
+
+        return ok and master or nil
+    end
+
+    if BotIsBot == nil or not BotIsBot(entity:getID()) then
+        return entity
+    end
+
+    local leaderId = entity:getLocalVar('GAMBIT_LEADER')
+    if leaderId == 0 then
+        return nil
+    end
+
+    if leaderId == entity:getID() then
+        return entity
+    end
+
+    local ok, leader = pcall(GetPlayerByID, leaderId)
+    return ok and leader or nil
+end
+
+-- a character's own main bag: { [itemId] = count }; nil for a squad mate (its items are the squad's stock)
+function members.carried(entity)
+    if not members.isCharacter(entity) then
+        return nil
+    end
+
+    local out = {}
+    local ok, items = pcall(function()
+        return entity:getItems(xi.inv.INVENTORY)
+    end)
+
+    for _, item in ipairs((ok and items) or {}) do
+        local okI, id, count = pcall(function()
+            return item:getID(), item:getQuantity()
+        end)
+
+        if okI and id ~= nil then
+            out[id] = (out[id] or 0) + math.max(1, tonumber(count) or 1)
+        end
+    end
+
+    return out
+end
+
+members.ITEM_GAP = 5 -- seconds between two item uses of a bot: a character's item use takes a moment, a mate's is at once
+
+-- a bot uses one of this item from its own main bag (BotUseItem: the client's item-use packet, the item's own script runs and
+-- one is gone). One at a time (members.ITEM_GAP), or a second Echo Drops went before the first had worked. You (the
+-- player) never: an item you use is your own choice. true when used, else false and why.
+function members.useCarried(entity, itemId)
+    if
+        not members.isCharacter(entity) or
+        BotIsBot == nil or
+        not BotIsBot(entity:getID()) or
+        type(BotUseItem) ~= 'function'
+    then
+        return false, 'notbot'
+    end
+
+    if GetSystemTime() - entity:getLocalVar('GAMBIT_ITEM_AT') < members.ITEM_GAP then
+        return false, 'busy'
+    end
+
+    local ok, items = pcall(function()
+        return entity:getItems(xi.inv.INVENTORY)
+    end)
+
+    for _, item in ipairs((ok and items) or {}) do
+        local okI, id, slot = pcall(function()
+            return item:getID(), item:getSlotID()
+        end)
+
+        if okI and id == itemId and slot ~= nil then
+            local used = BotUseItem(entity:getID(), xi.inv.INVENTORY, slot) == true
+            if used then
+                entity:setLocalVar('GAMBIT_ITEM_AT', GetSystemTime())
+            end
+
+            return used, used and nil or 'refused'
+        end
+    end
+
+    return false, 'none'
 end
 
 xi.squad.members = members

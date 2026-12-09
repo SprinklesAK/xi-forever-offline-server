@@ -18,6 +18,11 @@ party member, and every squad or Gambits feature has to work for all three unles
   - `members.present(player)` for everyone here.
 
   Do not scan `getPartyWithTrusts()` for `xi.objType.TRUST`, read `SQUAD_ID`, or call `GetSquad`, `squadTrusts`, `mateOut` or `findMate` in a new feature.
+- Code that is handed a member's entity alone (an engine listener, a tick) asks the member layer for its facts:
+  `members.idOf(entity)` (its settings id), `members.ownerOf(entity)` (whose settings it plays by),
+  `members.isCharacter(entity)` (a bot or you: real items and real job abilities), `members.carried(entity)` and
+  `members.useCarried(entity, itemId)` (a bot's own bag). The squad's Summoner, pet command, Puppetmaster, Use item,
+  medicine and juice code runs this way for squad mates and bots alike; never read `SQUAD_ID` or `getMaster()` there.
 - To ask whether an entity plays by the squad's rules (reach, area sizes, role songs and rolls, position-free abilities),
   use `entity:playsBySquadRules()` in Lua and `battleutils::PlaysBySquadRules` in C++. Never `objtype == TYPE_TRUST` or
   `isSquadMate()` for a rule.
