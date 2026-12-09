@@ -106,7 +106,7 @@ local function pet(petId)
     function p:checkDistance()
         return 2
     end
-    function p:getModelSize()
+    function p:getHitboxSize()
         return 1
     end
     function p:setMobAbilityEnabled()
@@ -249,7 +249,7 @@ end
 function enemy:isMob()
     return true
 end
-function enemy:getModelSize()
+function enemy:getHitboxSize()
     return 1
 end
 function enemy:hasStatusEffect()
