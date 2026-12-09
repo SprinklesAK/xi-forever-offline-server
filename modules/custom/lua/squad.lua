@@ -1946,7 +1946,8 @@ function squadCampBase(player)
     pcall(function()
         for _, t in ipairs(require('modules/custom/lua/squad_members').here(player)) do
             if t:isAlive() and t:getMainLvl() > 0 and t:getMainLvl() < lvl then
-                lvl, who = t:getMainLvl(), t:getPacketName()
+                -- (a bot's packet name is empty: its own name)
+                lvl, who = t:getMainLvl(), t:getPacketName() ~= '' and t:getPacketName() or t:getName()
             end
         end
     end)
