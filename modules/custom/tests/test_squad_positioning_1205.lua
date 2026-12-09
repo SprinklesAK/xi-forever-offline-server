@@ -19,6 +19,8 @@ local magicSt = readAll(SERVER .. '/src/map/ai/states/magic_state.cpp')
 local battle  = readAll(SERVER .. '/src/map/entities/battle_entity.cpp')
 local trustC  = readAll(SERVER .. '/src/map/ai/controllers/trust_controller.cpp')
 local trustH  = readAll(SERVER .. '/src/map/ai/controllers/trust_controller.h')
+-- (2026-12-09, unification phase 4b) the step-in moved from the trust controller into gambits::stepin::Walker (mates and bots)
+local stepIn  = readAll(SERVER .. '/src/map/ai/helpers/gambits_stepin.cpp')
 local gambC   = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
 local gambH   = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.h')
 local auraC   = readAll(SERVER .. '/src/map/status_effect_container.cpp')
@@ -52,9 +54,9 @@ check(has(magAoe, 'songRadius = math.max(songRadius, 26)'), 'D2: buff songs 26 (
 check(has(abiAoe, 'rollRadius = math.max(rollRadius, 26)'), 'D2: rolls 26 (ability_aoe.lua)')
 
 -- D3 ------------------------------------------------------------------------------------------------------------------
-check(has(trustC, 'if (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged())\n    {\n        return 0.0f;\n    }'), 'D3: no step-in in a fight')
-check(has(trustC, 'const bool fightBegan = radius <= 0.0f'), 'D3: a step-in under way when the fight begins casts at once')
-check(has(trustC, 'return gambits::reach::SquadAreaSpellRadius(true, true, false, false'), 'D3: out of a fight, the gather uses the 20-yalm area')
+check(has(stepIn, 'if (PLeader->PAI->IsEngaged() || POwner->PAI->IsEngaged())\n    {\n        return 0.0f;\n    }'), 'D3: no step-in in a fight')
+check(has(stepIn, 'const bool fightBegan = radius <= 0.0f'), 'D3: a step-in under way when the fight begins casts at once')
+check(has(stepIn, 'return reach::SquadAreaSpellRadius(true, true, false, false'), 'D3: out of a fight, the gather uses the 20-yalm area')
 
 -- D5 ------------------------------------------------------------------------------------------------------------------
 -- (2026-12-09, unification phase 4) out of place is a host fact (IGambitsHost::OutOfPlace): a mate's from its controller

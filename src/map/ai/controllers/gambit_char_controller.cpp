@@ -58,8 +58,6 @@ constexpr auto RefreshEvery = 30s;
 
 // the engine waits this long after a command of the player's own (FF12: a manual command goes first)
 constexpr auto ManualPause = 3s;
-// how far a bot caster counts party members for a spell it walks in to cast (Protectra ...): about its cast range
-constexpr float StepInReach = 20.0f;
 
 // The host of a character: the player's own action rules, its learned spells and weapon skills, its party.
 class CharHost final : public gambits::IGambitsHost
@@ -125,7 +123,8 @@ public:
         // casts only the request: since 2026-12-09 that hold is the engine's (SQUAD_REQ_HOLD, CGambitsContainer::RequestHold),
         // and a spell another member's request claims on its target is left to it by the cast policy (castpolicy::Aim)
 
-        if (StepInHolds(PSpell, aimed.value().resolve<CBattleEntity>(), spellid))
+        // (a spell that spreads from it waits while it steps in: gambits::stepin::Walker, as a squad mate's)
+        if (m_StepIn.Hold(m_PChar, m_PMaster, PSpell, aimed.value().resolve<CBattleEntity>(), spellid, timer::now()))
         {
             gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), "stepping in");
             return false;
@@ -434,20 +433,6 @@ public:
         RefreshWeaponSkills(container);
     }
 
-    // XI: Forever Offline (2026-12-06, parity audit gap 5; the user: Nanaya's Protectra / Shellra missed members) a bot with a
-    // leader walks in before a spell that spreads from it: members up to StepInReach away count for such a rule. Out of a fight
-    // only, as a squad mate (2026-12-07, squad positioning: a FAR healer no longer walks into melee range); in a fight the bot
-    // casts from where it stands
-    auto AreaStepInReach() const -> float override
-    {
-        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar || InFight())
-        {
-            return 0.0f;
-        }
-
-        return StepInReach;
-    }
-
 private:
     // a bot player: the engine may turn it to face its target and clears its last step before a cast (bots.cpp BotCast), as
     // the bot module does; a real player's own client keeps doing that
@@ -456,143 +441,33 @@ private:
         return battleutils::IsBotAccount(m_PChar);
     }
 
-    // the leader or the bot fights (CTrustController::StepInRadius: no step-in then)
-    auto InFight() const -> bool
-    {
-        return m_PChar->PAI->IsEngaged() || (m_PMaster != nullptr && m_PMaster->PAI->IsEngaged());
-    }
-
-    // As a squad mate's CTrustController::Cast: a spell that helps everyone around its caster (Protectra, Shellra, the Bar
-    // spells; not songs) waits while the leader is out of its reach, or out of a fight a party member near the leader. Meanwhile
-    // the bot walks to the leader (bots.lua reads GAMBIT_STEPIN) and, out of a fight, the party closes up (the leader's
-    // SQUAD_GATHER, as for squad mates). Cast anyway after a few seconds, so a bot that cannot get there still casts.
-    auto StepInHolds(const CSpell* PSpell, const CBattleEntity* PTarget, const SpellID spellid) -> bool
-    {
-        if (m_StepInCasting)
-        {
-            return false; // (StepInTick casts the spell it waited for)
-        }
-
-        const float radius = AreaRadius(PSpell);
-        if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, m_PChar))
-        {
-            return false; // (another spell: a step-in under way goes on)
-        }
-
-        auto* PLeader = m_PMaster;
-        if (AreaStepInReach() <= 0.0f || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
-            distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar)
-        {
-            ClearStepIn();
-            return false;
-        }
-
-        if (InFight() || AreaCovers(PLeader, radius))
-        {
-            ClearStepIn();
-            return false;
-        }
-
-        // (2026-12-06) the first area spell that asks is the one it walks in for (Protectra and Shellra take turns: the other
-        // one waits); StepInTick keeps the walk going and casts it once it stands right, or after the wait, as a squad mate's
-        // controller does (CTrustController::StepInTick): a rule with a timer (TIMER 10) does not ask again in time for that
-        if (m_StepInSpell == SpellID::None)
-        {
-            m_StepInSpell = spellid;
-            m_StepInSince = timer::now();
-        }
-
-        KeepWalkingIn(PLeader);
-        return true;
-    }
-
 public:
-    // every controller tick: the walk in goes on (bots.lua reads GAMBIT_STEPIN); once it stands right, after the wait (7 s, as a
-    // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
+    // XI: Forever Offline (2026-12-06, parity audit gap 5; 2026-12-09 unification phase 4b) every controller tick: an area spell
+    // held for the step-in (Protectra, Shellra, the Bar spells) goes on with gambits::stepin::Walker, the squad mates' own
+    // state machine. The walk itself is bots.lua's (it reads GAMBIT_STEPIN, which the Walker writes); the cast once it stands
+    // right, after the wait, or as soon as a fight begins, from where it stands.
     void StepInTick()
     {
-        if (m_StepInSpell == SpellID::None)
+        gambits::stepin::Moves moves;
+        moves.walkIn = [](CCharEntity*)
         {
-            return;
-        }
-
-        auto*   PLeader = m_PMaster;
-        CSpell* PSpell  = spell::GetSpell(m_StepInSpell);
-        if (PSpell == nullptr || PLeader == nullptr || PLeader->isDead() || PLeader->getZone() != m_PChar->getZone() ||
-            distance(m_PChar->loc.p, PLeader->loc.p) > gambits::stepin::LeaderFar || m_PChar->isDead())
+            // (bots.lua xi.bots.stepIn walks it while GAMBIT_STEPIN is set)
+        };
+        moves.stand = []()
         {
-            ClearStepIn();
-            return;
-        }
-
-        const auto waited = timer::now() - m_StepInSince;
-        const auto wait   = gambits::stepin::WaitFor(InFight());
-        if (!InFight() && !AreaCovers(PLeader, AreaRadius(PSpell)) && waited <= wait)
+            // (GAMBIT_STEPIN is cleared before the cast: bots.lua stops the walk)
+        };
+        moves.ready = [this]()
         {
-            KeepWalkingIn(PLeader);
-            return;
-        }
-
-        if (!MayAct() || !m_PChar->PAI->CanChangeState())
+            return MayAct() && m_PChar->PAI->CanChangeState();
+        };
+        moves.cast = [this](const SpellID spellid)
         {
-            if (waited > wait + 5s)
-            {
-                ClearStepIn(); // (it never got the chance: the rule asks again)
-            }
-
-            return;
-        }
-
-        const SpellID spellid = m_StepInSpell;
-        ClearStepIn();
-        m_StepInCasting = true;
-        Cast(EntityId(m_PChar), spellid);
-        m_StepInCasting = false;
+            return Cast(EntityId(m_PChar), spellid);
+        };
+        m_StepIn.Tick(m_PChar, m_PMaster, timer::now(), moves);
     }
 
-private:
-    void KeepWalkingIn(CCharEntity* PLeader)
-    {
-        m_PChar->SetLocalVar("GAMBIT_STEPIN", static_cast<uint32>(m_StepInSpell));
-        m_PChar->SetLocalVar("GAMBIT_STEPIN_AT", static_cast<uint32>(std::time(nullptr)));
-        gambits::stepin::Gather(PLeader, gambits::stepin::GatherOnHold);
-    }
-
-    // (2026-12-09 unification audit) the area the spell will cover when this bot casts it: the squad's (20 yalms for
-    // Protectra, Shellra, the Bar spells ...), as CTrustController::StepInRadius measures it for a mate and as
-    // CBattleEntity::OnCastFinished applies it. The spell's data radius (10) made the bot walk in and wait for nothing.
-    auto AreaRadius(const CSpell* PSpell) const -> float
-    {
-        return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()),
-                                                    PSpell->getRadius());
-    }
-
-    // the leader inside the spell, and every party member standing near the leader (CTrustController::AreaSpellCovers, which
-    // counts the squad mates; here the whole party with its mates). Out of a fight only (InFight: no step-in)
-    auto AreaCovers(CCharEntity* PLeader, const float radius) const -> bool
-    {
-        // (review #68 S3: the decision is gambits::stepin::Covers; a character waits for its whole party, mates included)
-        // clang-format off
-        return gambits::stepin::Covers(m_PChar, PLeader, radius, [&](const std::function<void(const CBattleEntity*)>& each)
-        {
-            PLeader->ForPartyWithTrusts([&](CBattleEntity* PMember)
-            {
-                each(PMember);
-            });
-        });
-        // clang-format on
-    }
-
-    void ClearStepIn()
-    {
-        if (m_StepInSpell != SpellID::None)
-        {
-            m_StepInSpell = SpellID::None;
-            m_PChar->SetLocalVar("GAMBIT_STEPIN", 0);
-        }
-    }
-
-public:
     // the wake pass runs (CGambitCharController::Tick, resting): resting does not stop an action, and one that passes every check
     // stands the character up right before it starts, as a squad mate's "Wake to act" rule does (gambits_container.cpp F18)
     void SetWaking(const bool waking)
@@ -765,9 +640,7 @@ private:
     CMobSpellContainer                                                 m_Spells;
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
     bool                                                               m_Waking{ false };
-    SpellID                                                            m_StepInSpell{ SpellID::None }; // (the area spell waiting for the bot to step in, StepInHolds)
-    timer::time_point                                                  m_StepInSince{};
-    bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
+    gambits::stepin::Walker                                            m_StepIn; // (an area spell waiting for the step-in)
     timer::time_point                                                  m_RefreshedAt{};
     std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
 };

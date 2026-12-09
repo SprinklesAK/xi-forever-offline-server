@@ -21,13 +21,16 @@
 
 #pragma once
 
+#include "common/cbasetypes.h"
 #include "common/timer.h"
 
 #include <chrono>
 #include <functional>
 
 class CBattleEntity;
+class CCharEntity;
 class CSpell;
+enum class SpellID : uint16;
 
 namespace gambits::stepin
 {
@@ -52,11 +55,52 @@ auto IsAreaSelfSpell(const CSpell* PSpell, const CBattleEntity* PTarget, const C
 // after this long the spell is cast from where the caster stands (4 s if a fight began meanwhile, else 7 s)
 auto WaitFor(bool fighting) -> timer::duration;
 
-// the leader inside the spell and, out of a fight, every member forMembers names that is near the leader, alive, not
-// fighting and not pulling (each body lists its own members: a mate the squad's other mates, a character its party)
-auto Covers(const CBattleEntity* PCaster, const CBattleEntity* PLeader, float radius, const std::function<void(const std::function<void(const CBattleEntity*)>&)>& forMembers) -> bool;
+// the leader inside the spell and, out of a fight, every member of his party (squad mates, trusts and characters) that is
+// near the leader, alive, not fighting and not pulling
+auto Covers(const CBattleEntity* PCaster, CCharEntity* PLeader, float radius) -> bool;
 
 // the party closes up around the leader for the next `seconds` (squad mates and bots read SQUAD_GATHER)
 void Gather(CBattleEntity* PLeader, int seconds);
+
+// XI: Forever Offline (2026-12-09, unification phase 4b) what the owner's controller does for the Walker: the only parts that
+// differ between a squad mate (CTrustController: its path finder) and a character (gambit_char_controller.cpp: bots.lua walks
+// it, reading GAMBIT_STEPIN)
+struct Moves
+{
+    std::function<void(CCharEntity* PLeader)> walkIn; // one tick of the walk toward the leader (stop next to him)
+    std::function<void()>                      stand;  // stop walking: the spell is cast now
+    std::function<bool()>                      ready;  // free to start a spell this tick
+    std::function<bool(SpellID)>               cast;   // the cast itself, on the caster (the Walker does not hold it again)
+};
+
+// The step-in, one state machine for every member that plays by the squad's rules (squad mates and bots): the cast of an
+// area spell is held (Hold), the caster walks in and the party closes up (Tick), and the spell is cast once everyone the
+// spell is for stands inside it (Covers: the leader and his whole party, mates, trusts and characters alike), after WaitFor,
+// or at once when a fight begins. Never at a camp (the member keeps its spot) and never in a fight. The outcome is written
+// for a party chat request waiting on it (squad_cast_approach.h Var*), for mates and bots alike.
+class Walker
+{
+public:
+    // the area the spell covers when this owner casts it (the squad's: 20 yalms for Protectra, Shellra, the Bar spells), or 0
+    // when there is no step-in for it now: not a member playing by the squad's rules, not an area spell on itself, at a camp,
+    // the leader down, away or the owner itself, or a fight on
+    static auto Radius(const CBattleEntity* POwner, const CCharEntity* PLeader, const CSpell* PSpell, const CBattleEntity* PTarget) -> float;
+
+    // from the controller's cast: true when the spell is held back (the caster walks in first). The newest area spell asked
+    // for is the one cast at the end; the wait counts from the first hold
+    auto Hold(CBattleEntity* POwner, CCharEntity* PLeader, const CSpell* PSpell, const CBattleEntity* PTarget, SpellID spellid, timer::time_point now) -> bool;
+
+    // every controller tick: true while a spell waits (this tick walked in, waited for the caster to be free, or cast it)
+    auto Tick(CBattleEntity* POwner, CCharEntity* PLeader, timer::time_point now, const Moves& moves) -> bool;
+
+    auto Waiting() const -> bool;
+
+private:
+    void Clear(CBattleEntity* POwner);
+
+    SpellID           m_Spell{}; // (SpellID::None: nothing waits)
+    timer::time_point m_Since{};
+    bool              m_Casting{ false }; // (Tick's own cast: not held again)
+};
 
 } // namespace gambits::stepin

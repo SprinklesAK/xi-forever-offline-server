@@ -787,18 +787,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 return distance(POwner->loc.p, PPartyTarget->loc.p) <= 15.0f; // (other trusts: unchanged)
             }
 
-            // XI: Forever Offline (2026-12-06) a caster that walks in first (a bot: AreaStepInReach) also counts the members it can
-            // walk to, so a member out of the spell's radius still gets it
-            const float stepIn = [&]
-            {
-                if (ruleSpell.has_value() && ruleSpell->selfOnly && ruleSpell->radius > 0.0f)
-                {
-                    return m_Host->AreaStepInReach();
-                }
-
-                return 0.0f;
-            }();
-            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, std::max(stepIn, reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize)));
+            // (2026-12-09, unification phase 4b) an area spell on itself reaches its squad radius (20 yalms, RuleSpellReach), for a
+            // squad mate and a bot alike; the step-in (gambits_stepin.h Walker) brings in the members beyond it. The bot's own
+            // 20-yalm step-in reach (AreaStepInReach) was the same number and is gone with its copy of the step-in.
+            return reach::WithinReach(POwner->loc.p, PPartyTarget->loc.p, reach::PartyReach(true, ruleSpell, POwner->modelHitboxSize, PPartyTarget->modelHitboxSize));
         };
 
         G_TARGET targetType = gambit.target_selector;

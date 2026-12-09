@@ -902,7 +902,7 @@ xi.bots.fightOnTarget = function(bot, leader)
 end
 
 -- (2026-12-06, parity audit gap 5) its gambit engine holds an area spell (Protectra, Shellra ...) until it stands close enough
--- to you (gambit_char_controller.cpp StepInHolds writes GAMBIT_STEPIN while it waits): it walks to you meanwhile
+-- to you (gambits_stepin.cpp Walker writes GAMBIT_STEPIN while it waits, as for a squad mate): it walks to you meanwhile
 xi.bots.steppingIn = function(bot)
     return bot:getLocalVar('GAMBIT_STEPIN') ~= 0 and os.time() - bot:getLocalVar('GAMBIT_STEPIN_AT') <= 6
 end

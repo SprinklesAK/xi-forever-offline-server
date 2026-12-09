@@ -2081,164 +2081,57 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
     // (XI: Forever Offline, 2026-11-22, Hexblood: "the AoE buffs miss me"; the user: "can we have the caster step in
     // range, and if any mates are out of range they do as well") A spell that helps everyone around its caster
     // (Protectra, Shellra, the Bar spells) is held back while the player is out of its reach, or out of a fight any
-    // squad mate near him. The caster walks in first (StepInTick, from the roam and combat ticks), the squad closes
+    // party member near him. The caster walks in first (StepInTick, from the roam and combat ticks), the party closes
     // up around the player (SQUAD_GATHER, read in DoRoamTick), and then it is cast. After a few seconds it is cast
-    // from where she stands, so a mate that cannot get there still casts.
-    if (!m_StepInCasting)
+    // from where she stands, so a mate that cannot get there still casts. (2026-12-09) gambits::stepin::Walker, as a bot's.
+    if (m_StepIn.Hold(POwner, static_cast<CCharEntity*>(POwner->PMaster), PSpell, PTarget, spellid, m_Tick))
     {
-        if (const float radius = StepInRadius(PSpell, PTarget); radius > 0.0f)
-        {
-            auto*      PMaster  = static_cast<CCharEntity*>(POwner->PMaster);
-            const bool fighting = PMaster->PAI->IsEngaged();
-            const bool waiting  = m_StepInSpell == spellid;
-            if (AreaSpellCovers(radius) || (waiting && m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting)))
-            {
-                m_StepInSpell = SpellID::None;
-            }
-            else
-            {
-                if (!waiting)
-                {
-                    m_StepInSpell = spellid;
-                    m_StepInSince = m_Tick;
-                }
-
-                if (!fighting)
-                {
-                    gambits::stepin::Gather(PMaster, gambits::stepin::GatherOnHold);
-                }
-
-                return false;
-            }
-        }
-        else if (m_StepInSpell == spellid)
-        {
-            m_StepInSpell = SpellID::None;
-        }
+        return false;
     }
 
     return CMobController::Cast(castTarget, spellid);
 }
 
-// FFXI Offline squad: the reach of an area spell that is held back until its caster is near the player, or 0 when the
-// spell is not one of those: not a squad mate, not an area spell cast on oneself, a song (the Bard has her own walk), a
-// mate holding a camp (it does not leave its spot), or the player down or far away.
-auto CTrustController::StepInRadius(const CSpell* PSpell, const CBattleEntity* PTarget) const -> float
-{
-    if (PSpell == nullptr || PTarget != POwner || POwner->PMaster == nullptr || POwner->GetLocalVar("SQUAD_ID") == 0)
-    {
-        return 0.0f;
-    }
-
-    if (!gambits::stepin::IsAreaSelfSpell(PSpell, PTarget, POwner))
-    {
-        return 0.0f;
-    }
-
-    position_t camp{};
-    if (campOf(POwner, camp))
-    {
-        return 0.0f;
-    }
-
-    auto* PMaster = POwner->PMaster;
-    if (PMaster->isDead() || PMaster->getZone() != POwner->getZone() || distance(POwner->loc.p, PMaster->loc.p) > gambits::stepin::LeaderFar)
-    {
-        return 0.0f;
-    }
-
-    // XI: Forever Offline (2026-12-05, Discord Art-Machine: "mages set to FAR keep coming to melee range for like 5 spells") never
-    // in a fight: the mate walked up to the player (in melee) for every Bar spell, Protectra or Cura and then stood there with the
-    // hate it drew. In a fight the spell now covers 20 yalms from where the mate stands (CBattleEntity::OnCastFinished), so it is
-    // cast from its spot. Out of a fight the gather stays, measured with that same radius.
-    if (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged())
-    {
-        return 0.0f;
-    }
-
-    return gambits::reach::SquadAreaSpellRadius(true, true, false, false, static_cast<uint16_t>(PSpell->getValidTarget()), PSpell->getRadius());
-}
-
-// true when everyone the spell is for stands inside it: the player, and out of a fight the squad mates around him
-auto CTrustController::AreaSpellCovers(const float radius) const -> bool
-{
-    auto* PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-    // (review #68 S3: the decision is gambits::stepin::Covers; a mate waits for the squad's other mates)
-    // clang-format off
-    return gambits::stepin::Covers(POwner, PMaster, radius, [&](const std::function<void(const CBattleEntity*)>& each)
-    {
-        for (auto* POther : PMaster->PTrusts)
-        {
-            if (POther != nullptr && POther->GetLocalVar("SQUAD_ID") != 0)
-            {
-                each(POther);
-            }
-        }
-    });
-    // clang-format on
-}
-
 // Called at the top of the roam and combat ticks. true = an area spell is waiting and this tick walked towards the
-// player (or cast it). Out of a fight the caster comes right up to the player, so the squad closing up around him is
-// covered; in a fight only as near as the spell needs, to stay as far from the monster as she can.
+// player (or cast it). Out of a fight the caster comes right up to the player, so the party closing up around him is
+// covered. The decisions are gambits::stepin::Walker's; the walk is this mate's path finder.
 auto CTrustController::StepInTick() -> bool
 {
-    if (m_StepInSpell == SpellID::None)
+    gambits::stepin::Moves moves;
+    moves.walkIn = [this](CCharEntity* PLeader)
     {
-        return false;
-    }
+        constexpr float want = 2.5f;
+        if (distance(POwner->loc.p, PLeader->loc.p) > want + 1.0f)
+        {
+            if (!POwner->PAI->PathFind->IsFollowingPath() && !POwner->PAI->PathFind->PathAround(PLeader->loc.p, want, PATHFLAG_RUN) &&
+                POwner->GetSpeed() > 0)
+            {
+                POwner->PAI->PathFind->StepToOnMesh(PLeader->loc.p, true);
+            }
 
-    const SpellID spellid = m_StepInSpell;
-    const float   radius  = StepInRadius(spell::GetSpell(spellid), POwner);
-    auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-    // (2026-12-05) a fight began while it walked in: StepInRadius is 0 in a fight, and the spell is cast from where it stands
-    const bool fightBegan = radius <= 0.0f && PMaster != nullptr && (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged());
-    if ((radius <= 0.0f && !fightBegan) || POwner->isDead())
+            if (POwner->PAI->PathFind->IsFollowingPath())
+            {
+                POwner->PAI->PathFind->FollowPath(m_Tick);
+            }
+        }
+        else if (POwner->PAI->PathFind->IsFollowingPath())
+        {
+            POwner->PAI->PathFind->Clear(); // there: stand and let the others close up
+        }
+    };
+    moves.stand = [this]()
     {
-        m_StepInSpell = SpellID::None;
-        DeferResult(spellid, static_cast<uint8>(squad::castapproach::State::Failed), static_cast<uint8>(squad::castapproach::Why::Target));
-        return false;
-    }
-
-    const bool fighting = PMaster->PAI->IsEngaged();
-    if (fightBegan || AreaSpellCovers(radius) || m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting))
-    {
-        m_StepInSpell = SpellID::None;
         POwner->PAI->PathFind->Clear();
-        m_StepInCasting = true;
-        // (B11, 2026-11-27) the outcome is kept for a chat request that is waiting on it (it was dropped: an "On it" with no cast)
-        const bool started = Cast(EntityId(POwner), spellid);
-        m_StepInCasting    = false;
-        DeferResult(spellid, static_cast<uint8>(started ? squad::castapproach::State::Cast : squad::castapproach::State::Failed),
-                    static_cast<uint8>(started ? squad::castapproach::Why::None : squad::castapproach::Why::Busy));
-        return true;
-    }
-
-    if (!fighting)
+    };
+    moves.ready = [this]()
     {
-        gambits::stepin::Gather(PMaster, gambits::stepin::GatherOnWalk);
-    }
-
-    const float want = fighting ? radius - 3.0f : 2.5f;
-    if (distance(POwner->loc.p, PMaster->loc.p) > want + 1.0f)
+        return POwner->PAI->CanChangeState();
+    };
+    moves.cast = [this](const SpellID spellid)
     {
-        if (!POwner->PAI->PathFind->IsFollowingPath() && !POwner->PAI->PathFind->PathAround(PMaster->loc.p, want, PATHFLAG_RUN) &&
-            POwner->GetSpeed() > 0)
-        {
-            POwner->PAI->PathFind->StepToOnMesh(PMaster->loc.p, true);
-        }
-
-        if (POwner->PAI->PathFind->IsFollowingPath())
-        {
-            POwner->PAI->PathFind->FollowPath(m_Tick);
-        }
-    }
-    else if (POwner->PAI->PathFind->IsFollowingPath())
-    {
-        POwner->PAI->PathFind->Clear(); // there: stand and let the others close up
-    }
-
-    return true;
+        return Cast(EntityId(POwner), spellid);
+    };
+    return m_StepIn.Tick(POwner, static_cast<CCharEntity*>(POwner->PMaster), m_Tick, moves);
 }
 
 // (B9 / B11) the outcome of a chat cast that did not start at once: the Lua side (squad_requests.lua) polls these

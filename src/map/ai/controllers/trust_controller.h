@@ -28,6 +28,7 @@
 #include "trust_hold.h"
 
 #include "ai/helpers/gambits_host.h"
+#include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/squad_follow.h"
 
 #include <vector>
@@ -148,13 +149,10 @@ private:
     bool m_OutOfPlace = false; // (IsOutOfPlace)
 
     // FFXI Offline squad (2026-11-22): an area spell cast on oneself (Protectra, Shellra, the Bar spells) is held back
-    // until its caster has stepped within reach of the player; see Cast and StepInTick
-    SpellID           m_StepInSpell   = SpellID::None; // the spell that is waiting
-    timer::time_point m_StepInSince;                   // ...since when (it is cast anyway after a few seconds)
-    bool              m_StepInCasting = false;         // StepInTick is casting it now: do not hold it back again
-    auto StepInRadius(const CSpell* PSpell, const CBattleEntity* PTarget) const -> float;
-    auto AreaSpellCovers(float radius) const -> bool;
-    auto StepInTick() -> bool;
+    // until its caster has stepped within reach of the player; see Cast and StepInTick. (2026-12-09, unification phase 4b)
+    // the state machine is gambits::stepin::Walker, the same for a bot (gambit_char_controller.cpp)
+    gambits::stepin::Walker m_StepIn;
+    auto                    StepInTick() -> bool;
 
     // XI: Forever Offline (B9, 2026-11-27): a single-target spell asked for in party chat on someone out of its reach (a Raise
     // on a body), out of a fight: the mate walks in and casts (squad_cast_approach.h). One at a time.
@@ -167,7 +165,7 @@ public:
     // true while an area spell waits for its caster to step in (a spell asked for in party chat counts as started)
     auto IsSteppingIn() const -> bool
     {
-        return m_StepInSpell != SpellID::None;
+        return m_StepIn.Waiting();
     }
 
     // (B9) start walking toward `target` to cast `spellid` on it; false when another one is under way

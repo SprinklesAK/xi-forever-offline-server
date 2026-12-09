@@ -92,14 +92,6 @@ public:
     virtual void BeginTick(CGambitsContainer& /* container */)
     {
     }
-
-    // XI: Forever Offline (2026-12-06, parity audit gap 5) how far away a party member may be for a rule whose spell spreads
-    // from its caster (Protectra, Shellra) when the caster walks in before it casts: 0 = only members inside the spell's own
-    // radius (a squad mate: its trust controller steps in for the player and the mates already in reach, as before)
-    virtual auto AreaStepInReach() const -> float
-    {
-        return 0.0f;
-    }
 };
 
 // a trace line for each action the engine asks a host for, while the owner's local var GAMBIT_TRACE is not 0 (squad mates and
