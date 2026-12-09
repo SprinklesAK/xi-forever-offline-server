@@ -404,7 +404,12 @@ function members.useCarried(entity, itemId)
         return false, 'notbot'
     end
 
-    if GetSystemTime() - entity:getLocalVar('GAMBIT_ITEM_AT') < members.ITEM_GAP then
+    -- (2026-12-09, live test: a juice "drunk" in the middle of the bot's own Thunder stayed in its bag) the server refuses an
+    -- item while its user casts, and BotUseItem only sends the packet: not now, the next tick asks again
+    if
+        GetSystemTime() - entity:getLocalVar('GAMBIT_ITEM_AT') < members.ITEM_GAP or
+        (xi.bots ~= nil and xi.bots.isCasting ~= nil and xi.bots.isCasting(entity))
+    then
         return false, 'busy'
     end
 
