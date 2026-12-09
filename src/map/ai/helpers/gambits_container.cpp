@@ -1200,6 +1200,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     // spell never reaches since the spell is resolved here: a /WHM still cast its lower tier first.
                     const bool higherElsewhere = maybeSpell.has_value() && action.select == G_SELECT::HIGHEST && companion && outOfCombatPass &&
                                                  HigherAreaBuffElsewhere(maybeSpell.value());
+                    if (higherElsewhere)
+                    {
+                        TraceRefusal(POwner, "ma", static_cast<uint32>(maybeSpell.value()), target->entityId(), "a higher tier elsewhere in the party");
+                    }
+
                     if (!maybeSpell.has_value() || higherElsewhere || (outOfCombatPass && (PSupportSpell == nullptr || PSupportSpell->canTargetEnemy())))
                     {
                         // Couldn't resolve first spell -> cannot use this gambit now
