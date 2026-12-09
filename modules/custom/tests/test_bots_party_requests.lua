@@ -285,6 +285,14 @@ belan.job = 1 -- (a WAR with Provoke)
 check(abilityRequest(player, 'provoke') == true, '"provoke" is an ability request')
 check(#abilities == 1 and abilities[1].id == xi.jobAbility.PROVOKE and abilities[1].on == crab,
     '"provoke" while you fight and the bot does not: on your battle target')
+-- (2026-12-09, live test) Provoke still on its recast: the bot says it is not ready (before, only a mate that cannot use it
+-- answered)
+reset()
+player.target = crab
+recastOnce[string.format('%d:%d', belan:getID(), xi.jobAbility.PROVOKE)] = true
+check(abilityRequest(player, 'provoke') == true, '"provoke" on its recast is still answered')
+pump()
+check(#abilities == 0 and #said == 1 and said[1].by == belan and said[1].text == 'not ready yet', '"provoke" on its recast: the bot says it is not ready')
 reset()
 player.target = crab
 check(abilityRequest(player, 'berserk') == true and abilities[1].on == crab, '"berserk": the monster is passed, BotAbility puts it on the bot')

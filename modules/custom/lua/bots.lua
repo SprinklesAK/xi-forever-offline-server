@@ -4046,6 +4046,7 @@ local function abilityRequest(player, text)
         return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
     end
 
+    local recasting = nil
     for _, bot in ipairs(named and { named } or bots) do
         local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or xi.jobAbility[key]
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
@@ -4067,6 +4068,8 @@ local function abilityRequest(player, text)
                 end)
 
                 return true
+            elseif not ready then
+                recasting = recasting or bot
             end
         end
     end
@@ -4075,6 +4078,17 @@ local function abilityRequest(player, text)
         requestAnswered = true
         named:timer(math.random(800, 1600), function(b)
             chat(b, 4, "can't do that right now")
+        end)
+
+        return true
+    end
+
+    -- (2026-12-09, live test: "provoke" a second after the WAR bot's own Provoke) a bot that has the ability but waits for its
+    -- recast says so, as a squad mate does; before, nobody answered but a mate that cannot use it at all
+    if recasting ~= nil then
+        requestAnswered = true
+        recasting:timer(math.random(800, 1600), function(b)
+            chat(b, 4, 'not ready yet')
         end)
 
         return true
