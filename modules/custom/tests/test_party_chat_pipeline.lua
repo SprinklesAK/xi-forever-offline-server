@@ -74,21 +74,22 @@ end
 check(d.TWO_HOUR.provoke == nil, 'an ability name is no two-hour word')
 
 -----------------------------------
--- 3. the monster a request for the enemy goes on (R.foe): your battle target, else the caster's, else your <t>
+-- 3. the monster a request for the enemy goes on: your battle target, else the caster's, else your <t>. (2026-12-09, unification
+-- phase 5a) one rule in C++ for squad mates and bots, spells and abilities alike (squad.cpp requestFoe; R.foe is gone)
 -----------------------------------
-local function mob(name, alive)
-    return
-    {
-        name = name,
-        getObjType = function()
-            return xi.objType.MOB
-        end,
-
-        isAlive = function()
-            return alive ~= false
-        end,
-    }
-end
+local f = assert(io.open(string.format('%s/../cpp/squad.cpp', LUA), 'rb'))
+local squadCpp = f:read('*a')
+f:close()
+local foeSrc = squadCpp:match('auto requestFoe%(CCharEntity%* PChar, CBattleEntity%* PMember%) %-> CBattleEntity%*(.-)\n}') or ''
+local yours = foeSrc:find('PChar->GetBattleTarget()', 1, true)
+local casters = foeSrc:find('PMember->GetBattleTarget()', 1, true)
+local seen = foeSrc:find('PChar->GetEntity(PChar->m_TargID, TYPE_MOB)', 1, true)
+check(yours ~= nil and casters ~= nil and seen ~= nil and yours < casters and casters < seen,
+    'your battle target first, then the caster\'s, then the monster you have targeted')
+check(foeSrc:find('PSeen->objtype == TYPE_MOB && !PSeen->isDead()', 1, true) ~= nil, 'a party member or a dead monster you target is no target')
+local _, uses = squadCpp:gsub('= requestFoe%(PChar, PMember%)', '')
+check(uses == 2, 'spells and abilities aim with it (trySquadCast, trySquadAbility)')
+check(R.foe == nil, 'no second copy in Lua')
 
 local function body(target, cursor)
     return
@@ -110,15 +111,6 @@ local function body(target, cursor)
         end,
     }
 end
-
-local crab, bat, bee = mob('crab'), mob('bat'), mob('bee')
-local friend = body(nil, nil)
-check(R.foe(body(crab, bee), body(bat)) == crab, 'your battle target first')
-check(R.foe(body(nil, bee), body(bat)) == bat, 'then the caster\'s battle target')
-check(R.foe(body(nil, bee), body(nil)) == bee, 'then the monster you have targeted')
-check(R.foe(body(nil, friend), body(nil)) == nil, 'a party member you have targeted is no enemy')
-check(R.foe(body(mob('dead', false), nil), body(nil)) == nil, 'a dead monster is no target')
-check(R.foe(body(nil, nil), body(nil)) == nil, 'nothing to aim at: nil')
 
 -----------------------------------
 -- 4. one voice per line: a mate's "I cannot" waits for the bots (R.replyUnlessBot); a mate's ability marks the line

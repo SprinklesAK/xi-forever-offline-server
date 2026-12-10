@@ -2222,6 +2222,32 @@ auto squadCastSpell(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 s
     return spellResultName(trySquadCast(PChar, PMember, static_cast<SpellID>(spellId), PNamed));
 }
 
+// Lua: SquadSpellRecastLeft(member, spellId) -> whole seconds the spell's recast still runs on the member, rounded up; 0 when it
+// is ready. (2026-12-09, unification phase 5a) squad_requests.lua: a short recast is waited out, a long one answered "not ready",
+// and a cast counts once it went on its recast (an interrupted or refused cast never does)
+auto squadSpellRecastLeft(CLuaBaseEntity* member, const uint16 spellId) -> int32
+{
+    auto* PMember = member != nullptr ? dynamic_cast<CBattleEntity*>(member->GetBaseEntity()) : nullptr;
+    if (PMember == nullptr || PMember->PRecastContainer == nullptr)
+    {
+        return 0;
+    }
+
+    const Recast_t* PRecast = PMember->PRecastContainer->GetRecast(xi::RecastType::Magic, static_cast<xi::Recast>(spellId));
+    if (PRecast == nullptr || PRecast->RecastTime <= 0s)
+    {
+        return 0;
+    }
+
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(PRecast->TimeStamp + PRecast->RecastTime - timer::now()).count();
+    if (left <= 0)
+    {
+        return 0;
+    }
+
+    return static_cast<int32>((left + 999) / 1000);
+}
+
 // Lua: SquadSpellKind(spellId) -> "enemy" | "dead" | "party" | "self" | "" (unknown spell)
 // What a spell can be cast on, read from the server's spell table with the same flags trySquadCast uses: an attack or debuff spell goes on an
 // enemy, a Raise on a fallen party member, a buff or heal on a party member, and anything else (Warp, Utsusemi, Reraise) only on its caster.
@@ -2832,6 +2858,7 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadAbilityName", squadAbilityName);
         ::lua.set_function("SquadTwoHourAbilityId", squadTwoHourAbilityId);
         ::lua.set_function("SquadCastSpell", squadCastSpell);
+        ::lua.set_function("SquadSpellRecastLeft", squadSpellRecastLeft);
         ::lua.set_function("SquadSpellKind", squadSpellKind);
         ::lua.set_function("SquadSpellOnCaster", squadSpellOnCaster); // (2026-11-28) bots: self-only spells on themselves
         ::lua.set_function("SquadPathLength", squadPathLength);       // (2026-11-28) the pull pick: a walkable way to it

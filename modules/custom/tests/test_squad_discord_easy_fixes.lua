@@ -249,7 +249,30 @@ do
     check(ayame.vars.SQUAD_REQ_HOLD <= os.time() + R.HOLD_SECS, '... for at most ' .. R.HOLD_SECS .. ' s from the last try')
     for _ = 1, 3 do runTimers() end
     check(#CASTS == 1 and CASTS[1].mate == 'Ayame', 'the retry gets the cast')
-    check(ayame.vars.SQUAD_REQ_HOLD == 0, 'and her rules run again at once')
+    -- (2026-12-09, unification phase 5a) her rules stay paused until her cast is checked (as a bot's were: its own rules cast
+    -- between the parts of a request), and run again the moment the request is done. The clock moves on past the cast and its
+    -- landing check.
+    local realTime, realHas = os.time, ayame.hasStatusEffect
+    local later = realTime() + 30
+    check(ayame.vars.SQUAD_REQ_HOLD > realTime(), 'her rules stay paused while her cast of the request runs')
+    os.time = function()
+        return later
+    end
+
+    SquadSpellRecastLeft = function()
+        return 10 -- (cast to the end: on its recast)
+    end
+
+    ayame.hasStatusEffect = function()
+        return true
+    end
+
+    for _ = 1, 3 do
+        runTimers()
+    end
+
+    os.time, SquadSpellRecastLeft, ayame.hasStatusEffect = realTime, nil, realHas
+    check(ayame.vars.SQUAD_REQ_HOLD == 0, 'and once it landed her rules run again at once')
     check((shiva.vars.SQUAD_REQ_HOLD or 0) == 0, 'another mate is never paused')
     local cpp = readAll(SERVER .. '/src/map/ai/helpers/gambits_container.cpp')
     check(cpp:find('GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds()', 1, true) ~= nil, 'the engine reads SQUAD_REQ_HOLD (C++)')

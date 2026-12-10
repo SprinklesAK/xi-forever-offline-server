@@ -94,8 +94,8 @@ local function rank(result)
     return RANK[result] or 1
 end
 
--- (2026-12-09, one chat pipeline) a bot player of the party: a member the request dispatcher hands to the bots' runner
--- (bots.lua xi.bots.requestUnit) and that answers in its own words (xi.bots.requestReply), not through a squad voice pack
+-- (2026-12-09, one chat pipeline) a bot player of the party: a member that answers in its own words (xi.bots.requestReply), not
+-- through a squad voice pack. (unification phase 5a) its requests run here, as a squad mate's (squad.cpp trySquadCast)
 function R.isBot(entity)
     local ok, bot = pcall(function()
         return BotIsBot ~= nil and BotIsBot(entity:getID())
@@ -106,8 +106,14 @@ end
 
 -- what a bot says when it cannot do a request (the squad mates say it through their voice packs: squad.lua onSpellCommand)
 R.BOT_REPLY = R.BOT_REPLY or {
-    unknown = "can't do %s, sorry", notready = '%s is not ready yet, or not enough mp', notarget = 'nothing to cast %s on',
+    cast = 'sure, %s', unknown = "can't do %s, sorry", notready = '%s is not ready yet, or not enough mp', notarget = 'nothing to cast %s on',
     busy = 'busy, ask %s again in a sec', far = 'too far away for %s', refused = '%s would not take on that one',
+}
+
+-- what a bot says to a job ability asked of it in party chat (squad.lua onAbilityCommand; the squad mates have voice packs)
+R.BOT_ABILITY = R.BOT_ABILITY or {
+    cast = 'ok', notready = 'not ready yet', notarget = 'nothing to use that on', busy = "can't do that right now",
+    unknown = "can't do that right now",
 }
 
 local function pretty(name)
@@ -260,9 +266,37 @@ function R.taken(player, spellId, target)
     return untilT ~= nil and untilT > now()
 end
 
--- caster (optional): who casts it. (2026-12-09, one chat pipeline) the claim is also put on the target for the gambit engine of
--- every other character (GAMBIT_CLAIM_*, gambit_char_controller.cpp ClaimedByRequest, as the bots' requests do): a bot's or
--- your own rule no longer casts the same buff on a member a squad mate is walking to
+-- (2026-12-07, manual test: "protect all" answered by a bot while the player's own Protect rule cast on the members it had not
+-- reached yet; one writer since 2026-12-09, unification phase 5a) the spell a request has a member cast is claimed on its target
+-- for the gambit engine of every other character and squad mate (GAMBIT_CLAIM_*, gambits_cast_policy.cpp ClaimedByRequest):
+-- their rules leave that spell (its family) on that target to the member. untilT: os.time() seconds; 0 lets the claim go (only
+-- when it is still this member's)
+function R.claimTarget(target, spellId, member, untilT)
+    if target == nil or member == nil then
+        return
+    end
+
+    pcall(function()
+        if untilT == 0 then
+            if
+                target:getLocalVar('GAMBIT_CLAIM_BY') == member:getID() and
+                target:getLocalVar('GAMBIT_CLAIM_SPELL') == spellId
+            then
+                target:setLocalVar('GAMBIT_CLAIM_UNTIL', 0)
+            end
+
+            return
+        end
+
+        target:setLocalVar('GAMBIT_CLAIM_SPELL', spellId)
+        target:setLocalVar('GAMBIT_CLAIM_FAMILY', GetSpell(spellId):getSpellFamily())
+        target:setLocalVar('GAMBIT_CLAIM_BY', member:getID())
+        target:setLocalVar('GAMBIT_CLAIM_UNTIL', untilT)
+    end)
+end
+
+-- caster (optional): who casts it. (2026-12-09, one chat pipeline) the claim is also put on the target for the gambit engines
+-- (R.claimTarget): a bot's or your own rule no longer casts the same buff on a member a squad mate is walking to
 function R.claim(player, spellId, target, caster)
     local key = idOf(player)
     local mine = R.claims[key] or {}
@@ -274,16 +308,7 @@ function R.claim(player, spellId, target, caster)
     end
 
     mine[claimKey(spellId, target)] = now() + castSeconds(spellId) + R.CLAIM_PAD
-    if caster == nil or target == nil then
-        return
-    end
-
-    pcall(function()
-        target:setLocalVar('GAMBIT_CLAIM_SPELL', spellId)
-        target:setLocalVar('GAMBIT_CLAIM_FAMILY', GetSpell(spellId):getSpellFamily())
-        target:setLocalVar('GAMBIT_CLAIM_BY', caster:getID())
-        target:setLocalVar('GAMBIT_CLAIM_UNTIL', now() + castSeconds(spellId) + R.CLAIM_PAD)
-    end)
+    R.claimTarget(target, spellId, caster, now() + castSeconds(spellId) + R.CLAIM_PAD)
 end
 
 -----------------------------------
@@ -292,6 +317,8 @@ end
 -- silence after a cheerful line. For the spells that leave an effect on the target (Sneak, Invisible, Haste, Protect, ...) the mate now
 -- answers when the effect is on, after the cast time. Not landed after that: one line saying so, and the claim of G16 is let go so asking again
 -- works. Spells without a visible effect (Cure, Raise, attacks) are answered at accept, as before: nothing can be read to say more.
+-- (2026-12-09, unification phase 5a: from the bots' request runner, for squad mates and bots alike) a cast counts once it went on
+-- its recast: one that was interrupted or never started is cast again, up to R.CAST_TRIES times, before that line (step below).
 -----------------------------------
 R.EFFECT = R.EFFECT or {
     sneak = 'SNEAK', invisible = 'INVISIBLE', deodorize = 'DEODORIZE', haste = 'HASTE', protect = 'PROTECT', shell = 'SHELL', blink = 'BLINK',
@@ -316,8 +343,7 @@ end
 
 -- (2026-12-09, one chat pipeline) one table of the effect that proves a requested cast landed, for squad mates and bots: the
 -- spell's name (R.EFFECT, the mates' table) and, for the families whose every spell leaves one effect, its family
--- (xi.magic.spellFamily; the bots' table had the family numbers). The squad mates' answer reads the name part (R.acknowledge),
--- as before.
+-- (xi.magic.spellFamily; the bots' table had the family numbers). Read when a request's cast is checked (step: checkCast).
 R.FAMILY_EFFECT = R.FAMILY_EFFECT or {
     PROTECT = 'PROTECT', PROTECTRA = 'PROTECT', SHELL = 'SHELL', SHELLRA = 'SHELL', HASTE = 'HASTE', REGEN = 'REGEN', REFRESH = 'REFRESH',
     PHALANX = 'PHALANX',
@@ -355,75 +381,13 @@ function R.release(player, spellId, target)
     end
 end
 
-function R.acknowledge(player, mate, spellName, spellId, target)
-    local effect = effectOf(spellName)
-    if effect == nil then
-        report(player, mate, spellName, 'cast')
-        return
-    end
-
-    local tries = 0
-    local function look()
-        tries = tries + 1
-        local ok, landed = pcall(function()
-            return target:hasStatusEffect(effect)
-        end)
-
-        if ok and landed then
-            report(player, mate, spellName, 'cast')
-        elseif tries < R.LAND_TRIES then
-            mate:timer(2000, look)
-        else
-            R.release(player, spellId, target)
-            say(player, mate, 'failed', { spell = pretty(spellName) })
-        end
-    end
-
-    local ok = pcall(function()
-        mate:timer(math.floor((castSeconds(spellId) + 1) * 1000), look)
-    end)
-
-    if not ok then
-        report(player, mate, spellName, 'cast') -- no timer to wait with: answer now, as before
-    end
-end
-
 -----------------------------------
--- (B9 / B11, 2026-11-27) a cast that starts later: the mate walks in to a body out of reach (approach) or steps in for an area
--- spell (stepin). The request is answered as received at once; the outcome is read from the mate's local vars
+-- (B9 / B11, 2026-11-27) a cast that starts later: the member walks in to a body out of reach (approach) or steps in for an area
+-- spell (stepin). The request is answered as received at once; the outcome is read from the member's local vars
 -- (squad_cast_approach.h: SQUAD_DEFER_SPELL / _STATE 2 cast, 3 failed / _WHY), then the usual acknowledgement (landing check)
--- or a line saying why it did not happen.
+-- or a line saying why it did not happen (step below).
 -----------------------------------
 R.DEFER_TRIES = 20 -- one look a second (the walk gives up after 10 s, a step in after 4-7 s)
-
-function R.awaitDeferred(player, mate, spellName, spellId, target, how)
-    local who = target ~= nil and target ~= player and tostring(target:getName()):gsub('_', ' ') or 'you'
-    say(player, mate, how, { spell = pretty(spellName), who = who })
-    local tries = 0
-    local function look()
-        tries = tries + 1
-        local okV, sid, state, why = pcall(function()
-            return mate:getLocalVar('SQUAD_DEFER_SPELL'), mate:getLocalVar('SQUAD_DEFER_STATE'), mate:getLocalVar('SQUAD_DEFER_WHY')
-        end)
-
-        if okV and sid == spellId and state == 2 then
-            R.claim(player, spellId, target, mate) -- (the cast is on its way now: the claim lasts its cast time from here)
-            R.acknowledge(player, mate, spellName, spellId, target)
-        elseif okV and sid == spellId and state == 3 then
-            R.release(player, spellId, target)
-            say(player, mate, 'deferfail', { spell = pretty(spellName), why = R.WHY_TEXT[why] or 'it could not be cast' })
-        elseif tries < R.DEFER_TRIES then
-            mate:timer(1000, look)
-        else
-            R.release(player, spellId, target)
-            say(player, mate, 'deferfail', { spell = pretty(spellName), why = 'it took too long' })
-        end
-    end
-
-    pcall(function()
-        mate:timer(1000, look)
-    end)
-end
 
 -- (B9) "too far": how far, and the reach of the spell (the player rule: its range plus both hitboxes, about +1)
 function R.sayFar(player, mate, spellName, spellId, target)
@@ -541,7 +505,8 @@ end
 -- reply(player, speaker): the mate's answer. speaker (optional): the member who answers; when the answer waits for the bots, it
 -- is looked up again by id in the party (a mate dismissed meanwhile says nothing, and no stale handle is used)
 function R.replyUnlessBot(player, text, speaker, reply)
-    if text == nil or not R.partyHasBot(player) then
+    -- (2026-12-09, unification phase 5a) a bot that answers is that bot's voice: said at once (its handler marks the line itself)
+    if text == nil or not R.partyHasBot(player) or R.isBot(speaker) then
         reply(player, speaker)
         return
     end
@@ -590,12 +555,6 @@ end
 
 xi.squad.requestTaken = function(player, spellId, target)
     return R.on(player) and R.taken(player, spellId, target)
-end
-
-xi.squad.requestClaim = function(player, spellId, target)
-    if R.on(player) then
-        R.claim(player, spellId, target)
-    end
 end
 
 -- the same request is on its way for this person when any tier of the family is claimed on them
@@ -655,42 +614,14 @@ function R.cast(player, askedMates, everyone, spellId, spellName, named, text)
         return true
     end
 
-    -- ask in order; one cast is enough unless "all" was said; nobody can: the most useful reason
-    local anyCast, worstFailure, failureSpeaker = false, 'unknown', askedMates[1]
-    for _, mate in ipairs(askedMates) do
-        local result = SquadCastSpell(player, mate, spellId, named)
-        if result == 'cast' or result == 'approach' or result == 'stepin' then
-            anyCast = true
-            if kind ~= 'enemy' then
-                R.claim(player, spellId, target, mate)
-            end
-
-            R.markLine(player, text)
-            if result == 'cast' then
-                R.acknowledge(player, mate, spellName, spellId, target)
-            else
-                -- (B9 / B11) received now; cast (or not) later, and said so
-                R.awaitDeferred(player, mate, spellName, spellId, target, result)
-            end
-
-            if not everyone then
-                return true
-            end
-        elseif rank(result) > rank(worstFailure) then
-            worstFailure, failureSpeaker = result, mate
-        end
+    -- ask in order; one cast is enough unless "all" was said; nobody can: the most useful reason. (2026-12-09, unification phase 5a)
+    -- the one executor of every request (R.request, step below): the cast, the walk in, the landing, a retry, the answer
+    local opts = { text = text, noClaim = kind == 'enemy', each = everyone }
+    if kind == 'self' then
+        opts.only = named
     end
 
-    if not anyCast then
-        R.replyUnlessBot(player, text, failureSpeaker, function(p, voice)
-            if worstFailure == 'far' then
-                R.sayFar(p, voice, spellName, spellId, target)
-            else
-                report(p, voice, spellName, worstFailure)
-            end
-        end)
-    end
-
+    R.request(player, askedMates, spellId, spellName, { target }, opts)
     return true
 end
 
@@ -796,43 +727,6 @@ function R.spellWords(d, words, known)
     end
 
     return out
-end
-
--- (2026-12-09, one chat pipeline) the monster a spell or ability for the enemy that was asked in party chat goes on, aimed as
--- the squad mates aim it (squad.cpp trySquadCast): your battle target, else the caster's, else the monster you have
--- targeted (the game's <t>). nil when there is none. Used for members run from Lua (bots).
-function R.foe(player, caster)
-    local picks =
-    {
-        function()
-            return player:getTarget()
-        end,
-
-        function()
-            return caster:getTarget()
-        end,
-
-        function()
-            return player:getCursorTarget()
-        end,
-    }
-
-    for _, pick in ipairs(picks) do
-        local ok, foe = pcall(function()
-            local t = pick()
-            if t ~= nil and t:getObjType() == xi.objType.MOB and t:isAlive() then
-                return t
-            end
-
-            return nil
-        end)
-
-        if ok and foe ~= nil then
-            return foe
-        end
-    end
-
-    return nil
 end
 
 -- phrase -> { keys = {...}, implicit = bool }, built again when the data module is a new table (a hot reload)
@@ -1089,12 +983,22 @@ end
 -- that are good for them). One request, one acknowledgement: the casts are spread over the mates that are free, and a mate that is still
 -- casting is waited for, a second at a time, up to R.BUSY_RETRIES seconds.
 -----------------------------------
-R.BUSY_RETRIES = 12
+R.BUSY_RETRIES = 12 -- (2026-12-09, unification phase 5a) seconds with no progress: every cast that starts or lands counts again
 R.MAX_UNITS = 12 -- most casts of one request
+-- (2026-12-09, unification phase 5a: from the bots' request runner, for squad mates and bots alike) a cast that did not go on its
+-- recast (interrupted, refused at its start) is tried again; a spell still on a short recast is waited for, a long one (Stoneskin's)
+-- is answered "not ready" at once, so it never holds a request up; the request gives up after R.MAX_STEPS seconds
+R.CAST_TRIES = 3
+R.RECAST_WAIT = 8
+R.MAX_STEPS = 90
+R.MAGIC_CASTING = 30 -- (xi.action.category.MAGIC_CASTING: what getCurrentAction answers while a spell is cast)
 
 -- (2026-11-28, Discord: "my request waits while the rules keep acting") a mate that is busy when your request comes pauses its
 -- own rules (gambits_container.cpp reads SQUAD_REQ_HOLD, os.time() seconds) until the request has its cast. Renewed on every
 -- retry, so it runs out by itself R.HOLD_SECS after the last one (a request that gives up never leaves the rules paused).
+-- (2026-12-09, unification phase 5a) the one writer of SQUAD_REQ_HOLD, for squad mates and bots alike: a member also holds its
+-- rules while its cast of the request runs, walks in or steps in, until the landing is checked (the bots' runner held a bot that
+-- way: "protect all" landed on 3 of 6 when its own rules cast between the members); let go when the request is done.
 R.HOLD_SECS = 3
 
 function R.holdRules(mate)
@@ -1135,7 +1039,8 @@ end
 
 -- (2026-12-09, one chat pipeline) the members a party chat request may go to: the squad mates that may answer (squad_logic.lua
 -- L.mates), then the bots of the party here and alive that may answer (not stopped with !idle). One ranking picks among them
--- all (ordered: the role the family wants, then MP, then distance, mate or bot alike).
+-- all (ordered: the role the family wants, then MP, then distance, mate or bot alike). (unification phase 5a) a bot only while
+-- the gambit engine runs it: the request runs through its engine (squad.cpp trySquadCast)
 function R.members(player)
     local logic = rawget(_G, 'SQUAD_LOGIC')
     local out = {}
@@ -1152,6 +1057,7 @@ function R.members(player)
             R.isBot(member) and
             not isDown(member) and
             sameZone(player, member) and
+            member:getGambitsEnabled() and
             R.mayAnswer(player, member)
         then
             out[#out + 1] = member
@@ -1190,6 +1096,10 @@ local function finish(req)
     end
 
     req.finished = true
+    for _, member in pairs(req.held or {}) do
+        R.releaseRules(member)
+    end
+
     -- every unit that nobody could do: one line, the likeliest reason, from the mate that fits the request best
     local worst, speaker, spell, worstUnit = 'unknown', nil, nil, nil
     for _, unit in ipairs(req.units) do
@@ -1200,7 +1110,7 @@ local function finish(req)
         end
     end
 
-    if spell ~= nil and not req.acked then
+    if spell ~= nil and not req.acked and not req.quiet then
         -- (2026-12-09, one chat pipeline) said only when no bot of the party took the line (R.replyUnlessBot)
         R.replyUnlessBot(req.player, req.text, speaker or req.asked[1], function(p, voice)
             if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
@@ -1301,8 +1211,8 @@ end
 
 -- the mates in the order they are asked for this unit
 local function ordered(req, unit)
-    if #req.asked == 1 then
-        return req.asked
+    if #req.asked == 1 or unit.fam == nil or req.d == nil then
+        return req.asked -- (one spell by its name, R.request: the order it was asked in)
     end
 
     local fam = req.d.FAMILIES[unit.fam]
@@ -1363,25 +1273,41 @@ local function tierList(fam, tier)
     return out
 end
 
--- the mates of `list` in order, every tier best first; 'cast' (and who, and which spell), 'busy', or 'failed' (and why, and who)
+-- the members of `list` in order, every tier best first: 'cast' (and who, which tier, how: nil cast now, 'approach' / 'stepin' later),
+-- 'busy' (and 'recast' when it waits for a short recast), 'lost' (a bot already said why not), or 'failed' (and why, who, which tier)
 local function tryList(req, unit, list)
-    local sawBusy, worst, worstMate, worstTier = false, 'unknown', nil, nil
+    local sawBusy, sawRecast, worst, worstMate, worstTier = false, nil, 'unknown', nil, nil
+    local recastLeft = rawget(_G, 'SquadSpellRecastLeft')
     for _, mate in ipairs(list) do
         local mateWorst, mateTier = 'unknown', nil
         for _, tier in ipairs(unit.tiers) do
-            -- (2026-12-09, one chat pipeline) a bot is handed the unit by the bots' runner (bots.lua xi.bots.requestUnit: it
-            -- walks in, waits its turn and the recast, checks the landing and answers itself); a squad mate casts it here
-            local isBot = R.isBot(mate) and xi.bots ~= nil and xi.bots.requestUnit ~= nil
-            local result = isBot and xi.bots.requestUnit(req.player, mate, tier.id, unit.named, tier.name, req.acked) or
-                SquadCastSpell(req.player, mate, tier.id, unit.named)
-            if result == 'cast' and isBot then
-                return 'cast', mate, tier, 'bot'
-            elseif result == 'cast' then
-                R.releaseRules(mate)
-                return 'cast', mate, tier
-            elseif result == 'approach' or result == 'stepin' then
-                R.releaseRules(mate)
-                return 'cast', mate, tier, result -- (B9 / B11) accepted; the cast comes later (R.awaitDeferred)
+            -- (v0.3.3, G11) a bot's Teleport costs what the shout would have (bots.lua xi.bots.requestFee: it says so when you lack it)
+            if
+                R.isBot(mate) and
+                xi.bots ~= nil and
+                xi.bots.requestFee ~= nil and
+                not xi.bots.requestFee(req.player, mate, tier.id, false)
+            then
+                return 'lost', mate
+            end
+
+            -- (claimed for this member before it tries: its own cast policy leaves the spell to it, every other engine does not cast it)
+            if not unit.noClaim then
+                R.claimTarget(unit.target, tier.id, mate, now() + R.HOLD_SECS + 1)
+            end
+
+            local result = SquadCastSpell(req.player, mate, tier.id, unit.named)
+            if result == 'cast' or result == 'approach' or result == 'stepin' then
+                if R.isBot(mate) and xi.bots ~= nil and xi.bots.requestFee ~= nil then
+                    xi.bots.requestFee(req.player, mate, tier.id, true)
+                end
+
+                local how = nil
+                if result ~= 'cast' then
+                    how = result -- (B9 / B11) accepted; the cast comes later
+                end
+
+                return 'cast', mate, tier, how
             elseif result == 'far' then
                 mateWorst = 'far' -- (B9) every tier has the same reach
                 break
@@ -1393,11 +1319,24 @@ local function tryList(req, unit, list)
                 mateWorst = result -- (refused: the target does not take it; no other tier changes that)
                 mateTier = tier.name -- (2026-11-28: the answer names this tier, not the best one asked for)
                 break
-            elseif rank(result) > rank(mateWorst) then
-                mateWorst = result -- not enough MP or recasting: the next tier down may still work
-                mateTier = tier.name -- (2026-11-28: "Reraise III is not ready" when Reraise I lacked the MP: name the tier that said so)
-            elseif result == 'unknown' and mateWorst == 'unknown' then
-                mateTier = tier.name -- (none known: the answer names the lowest tier, "I have not learned Reraise")
+            else
+                local okL, left = pcall(recastLeft, mate, tier.id)
+                if
+                    result == 'notready' and
+                    okL and
+                    left > 0 and
+                    left <= R.RECAST_WAIT and
+                    (unit.recastWaits or 0) < R.RECAST_WAIT
+                then
+                    sawRecast = mate
+                end
+
+                if rank(result) > rank(mateWorst) then
+                    mateWorst = result -- not enough MP or recasting: the next tier down may still work
+                    mateTier = tier.name -- (2026-11-28: "Reraise III is not ready" when Reraise I lacked the MP: name the tier that said so)
+                elseif result == 'unknown' and mateWorst == 'unknown' then
+                    mateTier = tier.name -- (none known: the answer names the lowest tier, "I have not learned Reraise")
+                end
             end
         end
 
@@ -1408,6 +1347,9 @@ local function tryList(req, unit, list)
 
     if sawBusy then
         return 'busy'
+    elseif sawRecast ~= nil then
+        R.holdRules(sawRecast)
+        return 'busy', 'recast'
     end
 
     return 'failed', worst, worstMate, nil, worstTier
@@ -1425,15 +1367,21 @@ local function tryUnit(req, unit)
         return tryList(req, unit, { unit.only })
     end
 
-    if req.sticky and req.speaker ~= nil then
-        local result, a, b, how = tryList(req, unit, { req.speaker })
-        if result == 'cast' or result == 'busy' then
+    -- (2026-12-09, unification phase 5a) a cast cut short is tried again by the member that started it first
+    local first = unit.prefer
+    if first == nil and req.sticky then
+        first = req.speaker
+    end
+
+    if first ~= nil then
+        local result, a, b, how = tryList(req, unit, { first })
+        if result == 'cast' or result == 'busy' or result == 'lost' then
             return result, a, b, how
         end
 
         local others = {}
         for _, mate in ipairs(ordered(req, unit)) do
-            if mate ~= req.speaker then
+            if idOf(mate) ~= idOf(first) then
                 others[#others + 1] = mate
             end
         end
@@ -1444,69 +1392,249 @@ local function tryUnit(req, unit)
     return tryList(req, unit, ordered(req, unit))
 end
 
-local function step(req)
-    local waiting = false
-    for _, unit in ipairs(req.units) do
-        if unit.state == 'pending' then
-            if R.takenFamily(req.player, unit) then
-                unit.state = 'taken'
-            else
-                local result, a, b, how, tierName = tryUnit(req, unit)
-                if result == 'cast' then
-                    req.speaker = req.speaker or a
-                    unit.state, unit.id, unit.spellName = 'casting', b.id, b.name
-                    -- (2026-12-09 review) a bot's request run puts the claims on its targets itself, for its whole list (bots.lua
-                    -- claimForRequest): here only the squad's own claim, so the later members of "protect all" keep theirs
-                    local claimer = a
-                    if how == 'bot' then
-                        claimer = nil
-                    end
+-- (2026-12-09, unification phase 5a) one look at a unit whose cast was accepted: still casting, landed (its effect on the target;
+-- a spell without one: it went on its recast), or not cast to the end (tried again, then said). true when it is done with.
+local function checkCast(req, unit)
+    local mate = unit.mate
+    local okC, action = pcall(function()
+        return mate:getCurrentAction()
+    end)
 
-                    R.claim(req.player, unit.id, unit.target, claimer)
-                    R.markLine(req.player, req.text)
-                    -- (B4) each mate casting a spell on herself answers for her own cast, checked on her
-                    if how == 'bot' then
-                        req.acked = true -- (a bot answers for its own casts and checks their landing itself)
-                    elseif how ~= nil then
-                        -- (B9 / B11) "on my way" now, then cast or not, each said (also for a later unit of the same request)
-                        req.acked = true
-                        R.awaitDeferred(req.player, a, unit.spellName, unit.id, unit.target, how)
-                    elseif not req.acked or unit.only ~= nil then
-                        req.acked = true
-                        R.acknowledge(req.player, a, unit.spellName, unit.id, unit.target)
+    if now() < unit.checkAt or (okC and action == R.MAGIC_CASTING) then
+        return false
+    end
+
+    local effect = R.landingEffect(unit.id, unit.spellName)
+    local okL, landed = pcall(function()
+        return effect ~= nil and unit.target:hasStatusEffect(effect)
+    end)
+
+    -- (once seen on its recast, it was cast to the end: a short recast may run out while the effect is looked for)
+    local okR, left = pcall(rawget(_G, 'SquadSpellRecastLeft'), mate, unit.id)
+    local completed = unit.completed or (okR and left > 0)
+    unit.completed = completed
+    if (okL and landed) or (effect == nil and completed) then
+        unit.state = 'done'
+        if unit.ackOnLand then
+            report(req.player, mate, unit.spellName, 'cast')
+        end
+
+        return true
+    elseif completed and unit.looks < 2 then
+        unit.looks, unit.checkAt = unit.looks + 1, now() + 2 -- (cast to the end: the effect may show a moment later)
+        return false
+    elseif not completed and unit.tries < R.CAST_TRIES then
+        print(string.format('[squad_requests] %s by %s did not go on its recast (interrupted or refused): again', unit.spellName, tostring(mate:getName())))
+        unit.state, unit.prefer = 'pending', mate
+        return true
+    end
+
+    unit.state = 'lost'
+    R.release(req.player, unit.id, unit.target)
+    R.claimTarget(unit.target, unit.id, mate, 0)
+    say(req.player, mate, 'failed', { spell = pretty(unit.spellName) })
+    return true
+end
+
+-- (B9 / B11) one look at a unit waiting for its walk in or step in (SQUAD_DEFER_*): cast now (then checked as any cast), given up
+-- (said why), or still on its way. true when it moved on.
+local function checkDeferred(req, unit)
+    local mate = unit.mate
+    unit.deferLooks = unit.deferLooks + 1
+    local okV, sid, state, why = pcall(function()
+        return mate:getLocalVar('SQUAD_DEFER_SPELL'), mate:getLocalVar('SQUAD_DEFER_STATE'), mate:getLocalVar('SQUAD_DEFER_WHY')
+    end)
+
+    if okV and sid == unit.id and state == 2 then
+        if not unit.noClaim then
+            R.claim(req.player, unit.id, unit.target, mate) -- (the cast is on its way now: the claim lasts its cast time from here)
+        end
+
+        unit.state, unit.checkAt, unit.looks, unit.completed = 'casting', now() + castSeconds(unit.id) + 1, 0, false
+        if R.landingEffect(unit.id, unit.spellName) == nil then
+            report(req.player, mate, unit.spellName, 'cast')
+        else
+            unit.ackOnLand = true
+        end
+
+        return true
+    end
+
+    local text = nil
+    if okV and sid == unit.id and state == 3 then
+        text = R.WHY_TEXT[why] or 'it could not be cast'
+    elseif unit.deferLooks >= R.DEFER_TRIES then
+        text = 'it took too long'
+    end
+
+    if text == nil then
+        return false
+    end
+
+    unit.state = 'lost'
+    R.release(req.player, unit.id, unit.target)
+    R.claimTarget(unit.target, unit.id, mate, 0)
+    say(req.player, mate, 'deferfail', { spell = pretty(unit.spellName), why = text })
+    return true
+end
+
+-- the request's units, a second at a time: each pending one asks its members (tryUnit), each accepted one is checked (checkCast,
+-- checkDeferred). The members working on it keep their rules held and its targets claimed for them, until each is done.
+local function step(req)
+    local progressed, busyWait = false, false
+    for _, unit in ipairs(req.units) do
+        if unit.state == 'casting' then
+            progressed = checkCast(req, unit) or progressed
+        elseif unit.state == 'deferred' then
+            progressed = checkDeferred(req, unit) or progressed
+        end
+    end
+
+    for _, unit in ipairs(req.units) do
+        -- (a unit tried again is never "taken": its own claim stands)
+        if
+            unit.state == 'pending' and
+            unit.tries == 0 and
+            R.takenFamily(req.player, unit)
+        then
+            unit.state = 'taken'
+        elseif unit.state == 'pending' then
+            local result, a, b, how, tierName = tryUnit(req, unit)
+            if result == 'cast' then
+                progressed = true
+                req.speaker = req.speaker or a
+                unit.state, unit.mate, unit.id, unit.spellName = 'casting', a, b.id, b.name
+                unit.tries, unit.looks, unit.completed, unit.checkAt = unit.tries + 1, 0, false, now() + castSeconds(b.id) + 1
+                if not unit.noClaim then
+                    R.claim(req.player, unit.id, unit.target, a)
+                end
+
+                R.markLine(req.player, req.text)
+                -- (one voice per line: a line a bot acts on is marked for the squad mates' own reading of it, R.replyUnlessBot)
+                if R.isBot(a) and req.text ~= nil then
+                    R.botTook(req.player, req.text)
+                end
+
+                -- (B4) each mate casting a spell on herself answers for her own cast, checked on her
+                local answer = unit.tries == 1 and (not req.acked or unit.only ~= nil)
+                if how ~= nil then
+                    -- (B9 / B11) "on my way" now, then cast or not, each said (also for a later unit of the same request)
+                    unit.state, unit.deferLooks = 'deferred', 0
+                    req.acked = true
+                    if unit.tries == 1 then
+                        local who = 'you'
+                        if idOf(unit.target) ~= idOf(req.player) then
+                            who = tostring(unit.target:getName()):gsub('_', ' ')
+                        end
+
+                        say(req.player, a, how, { spell = pretty(unit.spellName), who = who })
                     end
-                elseif result == 'busy' then
-                    waiting = true
-                else
-                    unit.state, unit.why, unit.mate = 'failed', a, b
-                    unit.spellName = tierName or unit.spellName
+                elseif answer and R.landingEffect(unit.id, unit.spellName) == nil then
+                    req.acked = true
+                    report(req.player, a, unit.spellName, 'cast')
+                elseif answer then
+                    req.acked, unit.ackOnLand = true, true
+                end
+            elseif result == 'busy' then
+                busyWait = true
+                if a == 'recast' then
+                    unit.recastWaits = (unit.recastWaits or 0) + 1
+                end
+            elseif result == 'lost' then
+                unit.state = 'lost'
+            else
+                unit.state, unit.why, unit.mate = 'failed', a, b
+                unit.spellName = tierName or unit.spellName
+                if not unit.noClaim then
+                    R.claimTarget(unit.target, unit.id, b, 0)
                 end
             end
         end
     end
 
-    if waiting and req.retries < R.BUSY_RETRIES then
+    req.steps = req.steps + 1
+    if progressed then
+        req.retries = 0
+    elseif busyWait then
         req.retries = req.retries + 1
+    end
+
+    local active = false
+    for _, unit in ipairs(req.units) do
+        local giveUp = req.steps >= R.MAX_STEPS or (unit.state == 'pending' and req.retries >= R.BUSY_RETRIES)
+        local working = unit.state == 'pending' or unit.state == 'casting' or unit.state == 'deferred'
+        if giveUp and working then
+            unit.state, unit.why = 'failed', 'busy'
+        elseif unit.state == 'casting' or unit.state == 'deferred' then
+            active = true
+            R.holdRules(unit.mate)
+            req.held[idOf(unit.mate)] = unit.mate
+            if not unit.noClaim then
+                R.claimTarget(unit.target, unit.id, unit.mate, now() + R.HOLD_SECS + 1)
+            end
+        elseif unit.state == 'pending' then
+            active = true
+        end
+    end
+
+    -- (the caster of several spells for one person keeps its rules held between them)
+    if active and req.sticky and req.speaker ~= nil then
+        R.holdRules(req.speaker)
+        req.held[idOf(req.speaker)] = req.speaker
+    end
+
+    if active then
         local ok = pcall(function()
             req.player:timer(1000, function()
                 step(req)
             end)
         end)
 
-        if not ok then
-            finish(req)
-        end
-
-        return
-    end
-
-    for _, unit in ipairs(req.units) do
-        if unit.state == 'pending' then
-            unit.state, unit.why, unit.mate = 'failed', 'busy', nil
+        if ok then
+            return
         end
     end
 
     finish(req)
+end
+
+-- (2026-12-09, unification phase 5a) one spell asked by its name of the members in `members` (in that order), on each target in
+-- `targets` (one cast each): the executor of every request, the same as R.run's (step). opts = { text = the chat line, only = the
+-- member that casts it on itself, each = every member casts it (an attack spell asked of "all"), noClaim = a spell for the enemy
+-- (never claimed: asking again is a new cast), quiet = no line when nobody could }. Used by R.cast (squad_logic.lua) and by the
+-- bots' reading of a line (bots.lua spellRequestWords). true when a member took it or answered it (quiet: nobody could, nothing said).
+function R.request(player, members, spellId, spellName, targets, opts)
+    local name = string.gsub(string.lower(tostring(spellName)), ' ', '_')
+    local tiers = { { id = spellId, name = name } }
+    local req = { player = player, asked = members, units = {}, text = opts.text, retries = 0, steps = 0, acked = false, held = {},
+        quiet = opts.quiet }
+    local casters = { opts.only }
+    if opts.each then
+        casters = members
+    end
+
+    for _, target in ipairs(targets) do
+        for k = 1, math.max(1, #casters) do
+            local named = nil
+            if idOf(target) ~= idOf(player) then
+                named = target
+            end
+
+            req.units[#req.units + 1] = {
+                tiers = tiers, id = spellId, spellName = name, target = target, named = named, only = casters[k], state = 'pending',
+                tries = 0, noClaim = opts.noClaim,
+            }
+        end
+    end
+
+    step(req)
+    for _, unit in ipairs(req.units) do
+        if unit.state ~= 'failed' and unit.state ~= 'taken' then
+            return true
+        end
+    end
+
+    return not req.quiet
 end
 
 -----------------------------------
@@ -1551,7 +1679,8 @@ end
 
 -- the units of a request (one per family and person) are asked together; true when there was something to do
 function R.run(player, mates, intent, text, d)
-    local req = { player = player, asked = intent.asked ~= nil and { intent.asked } or mates, units = {}, text = text, retries = 0, acked = false, d = d }
+    local req = { player = player, asked = intent.asked ~= nil and { intent.asked } or mates, units = {}, text = text, retries = 0, steps = 0,
+        acked = false, d = d, held = {} }
     for _, key in ipairs(intent.keys) do
         local fam = d.FAMILIES[key]
         if fam.kind == 'food' then
@@ -1614,6 +1743,7 @@ function R.run(player, mates, intent, text, d)
                     elseif why == nil and #req.units < R.MAX_UNITS then
                         req.units[#req.units + 1] = {
                             fam = key, tiers = tiers, id = tiers[1].id, spellName = tiers[1].name, target = mate, named = mate, only = mate, state = 'pending',
+                            tries = 0,
                         }
                     end
                 end
@@ -1651,7 +1781,7 @@ function R.run(player, mates, intent, text, d)
                 if why == nil and #req.units < R.MAX_UNITS then
                     req.units[#req.units + 1] = {
                         fam = key, tiers = tiers, id = tiers[1].id, spellName = tiers[1].name, target = target,
-                        named = idOf(target) ~= idOf(player) and target or nil, state = 'pending',
+                        named = idOf(target) ~= idOf(player) and target or nil, state = 'pending', tries = 0,
                     }
                 end
             end

@@ -34,7 +34,12 @@ function L.mayUse(mate, abilityId)
         return false, 'the job ability rules are not available'
     end
 
+    -- (2026-12-09, unification phase 5a) a bot asked in party chat (squad.cpp trySquadAbility) has merits of its own
     local owner = A.ownerOf(mate)
+    if owner == nil and mate:getObjType() == xi.objType.PC then
+        owner = mate
+    end
+
     local m = { job = mate:getMainJob(), level = mate:getMainLvl(), subJob = mate:getSubJob() or 0, subLevel = mate:getSubLvl() or 0, owner = owner }
     local why = A.reason(m, abilityId)
     return why == nil, why

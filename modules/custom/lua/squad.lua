@@ -6125,8 +6125,24 @@ xi.squad.onAbilityCommand = function(player, trust, abilityName, result, ability
         end
     end
 
+    -- (2026-12-09, unification phase 5a) a bot of the party asked the same way (bots.lua abilityRequest) answers in its own words
+    local requests = rawget(_G, 'SQUAD_REQ')
+    local function answer(mate, final)
+        if
+            requests ~= nil and
+            requests.isBot(mate) and
+            xi.bots ~= nil and
+            xi.bots.requestReply ~= nil
+        then
+            xi.bots.requestReply(mate, requests.BOT_ABILITY[final] or requests.BOT_ABILITY.unknown)
+            return
+        end
+
+        speak(player, who, 'ability' .. final, vars)
+    end
+
     if result ~= 'busy' then
-        speak(player, who, 'ability' .. result, vars)
+        answer(trust, result)
         return
     end
 
@@ -6137,7 +6153,7 @@ xi.squad.onAbilityCommand = function(player, trust, abilityName, result, ability
         if now == 'busy' and tries < ABILITY_RETRIES then
             mate:timer(1000, again)
         else
-            speak(player, who, 'ability' .. now, vars)
+            answer(mate, now)
         end
     end
 
