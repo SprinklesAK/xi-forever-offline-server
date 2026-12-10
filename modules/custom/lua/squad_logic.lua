@@ -155,8 +155,8 @@ function L.abilityChat(player, askedMates, everyone, name, text)
 
     if not anyUsed and failureId ~= nil then
         if req ~= nil and req.replyUnlessBot ~= nil then
-            req.replyUnlessBot(player, text, function()
-                report('onAbilityCommand', player, failureSpeaker, SquadAbilityName(failureId) or name, worstFailure, failureId)
+            req.replyUnlessBot(player, text, failureSpeaker, function(p, voice)
+                report('onAbilityCommand', p, voice, SquadAbilityName(failureId) or name, worstFailure, failureId)
             end)
         else
             report('onAbilityCommand', player, failureSpeaker, SquadAbilityName(failureId) or name, worstFailure, failureId)
@@ -314,8 +314,8 @@ function L.onChat(player, text, hadAutoTranslate)
 
     if not anyCast then
         if req ~= nil and req.replyUnlessBot ~= nil then
-            req.replyUnlessBot(player, text, function()
-                report('onSpellCommand', player, failureSpeaker, spellName, worstFailure)
+            req.replyUnlessBot(player, text, failureSpeaker, function(p, voice)
+                report('onSpellCommand', p, voice, spellName, worstFailure)
             end)
         else
             report('onSpellCommand', player, failureSpeaker, spellName, worstFailure)

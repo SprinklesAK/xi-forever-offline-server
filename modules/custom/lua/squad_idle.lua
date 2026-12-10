@@ -19,17 +19,13 @@ I.every = 2000 -- ms between passes while it is on
 
 -- (2026-12-09, the member layer) every member here: your summoned mates and the bots of your party (bots.lua stops following,
 -- engaging and keeping its range while SQUAD_IDLE is on, as trust_controller.cpp does for a mate). Before, only trusts.
--- Each entry: { rec = member record (kind 'mate' or 'bot'), entity = the entity }.
-local function mates(player)
-    return require('modules/custom/lua/squad_members').present(player)
-end
-
+-- (2026-12-09 review) members.here: the entities of the party, without reading the squad from the database every pass.
 local function apply(player, on)
-    for _, member in ipairs(mates(player)) do
-        local e = member.entity
+    local members = require('modules/custom/lua/squad_members')
+    for _, e in ipairs(members.here(player)) do
         -- (2026-12-09) a bot stops itself on SQUAD_IDLE (bots.lua lets go of the fight, stops following); the auto attack and
         -- disengage calls are a trust's
-        local trust = member.rec.kind == 'mate'
+        local trust = not members.isCharacter(e)
         if on then
             e:setLocalVar('SQUAD_IDLE', 1)
             if trust then
@@ -47,7 +43,7 @@ local function apply(player, on)
                 pcall(function()
                     local sw = rawget(_G, 'SQUAD_SWITCHES')
                     if type(sw) == 'table' and type(sw.autoAttack) == 'function' then
-                        on = sw.autoAttack(player:getCharVar('SQUAD_AUTOATK_' .. member.rec.id), e:getMainJob()) ~= false
+                        on = sw.autoAttack(player:getCharVar(string.format('SQUAD_AUTOATK_%d', members.idOf(e))), e:getMainJob()) ~= false
                     end
                 end)
                 pcall(function() e:setAutoAttackEnabled(on) end)

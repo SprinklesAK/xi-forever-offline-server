@@ -293,9 +293,13 @@ function meds.tick(mob)
     local info = itemId and meds.items[itemId]
     if info ~= nil and carried ~= nil then
         -- a bot uses it as a player does: the item's own script, and one is gone from its bag
+        -- (said, and the status' wait cleared, once the item is out of its bag: a use can still be stopped, and then the
+        -- next tick tries again)
         if members.useCarried(mob, itemId) then
-            mob:setLocalVar('SQUAD_MEDS_SEEN_' .. statusName, 0)
-            meds.tellUsed(owner, mob, info, carried[itemId] - 1)
+            members.whenUsed(mob, itemId, carried[itemId], function(bot, master, left)
+                bot:setLocalVar('SQUAD_MEDS_SEEN_' .. statusName, 0)
+                meds.tellUsed(master, bot, info, left)
+            end)
         end
 
         return

@@ -395,7 +395,7 @@ public:
     // seated (/heal): only its "Wake to act" rules run (bots.lua sits a bot down to rest in a fight, fightPause)
     auto Resting() const -> bool override
     {
-        return m_PChar->animation == xi::Animation::Healing;
+        return Seated(); // (one definition of seated: the engine's wake pass and the action checks agree)
     }
 
     // (2026-12-09, unification phase 4) the one companion test: a bot plays by the squad's reach and areas; the player under
@@ -471,6 +471,12 @@ public:
             return Cast(EntityId(m_PChar), spellid);
         };
         m_StepIn.Tick(m_PChar, m_PMaster, timer::now(), moves);
+    }
+
+    // a party request holds the rules: the step-in waiting for one of them is given up
+    void StepInDrop()
+    {
+        m_StepIn.Clear(m_PChar);
     }
 
     // the wake pass runs (CGambitCharController::Tick, resting): resting does not stop an action, and one that passes every check
@@ -696,8 +702,13 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
         m_Gambits->MasterMoving = !m_Gambits->MasterStill(tick);
     }
 
-    // (an area spell it walked in for: cast once it stands right; not while a party request holds its rules)
-    if (!m_Gambits->RequestHold())
+    // (an area spell it walked in for: cast once it stands right. A party request holds its rules: the step-in of its own rule is
+    // given up, so the walk stops (bots.lua reads GAMBIT_STEPIN) and no stale cast or Busy follows the request; the rule asks again)
+    if (m_Gambits->RequestHold())
+    {
+        static_cast<CharHost*>(m_Host)->StepInDrop();
+    }
+    else
     {
         static_cast<CharHost*>(m_Host)->StepInTick();
     }

@@ -446,6 +446,9 @@ pump()
 check(#mateCasts == 0 and #casts == 1 and casts[1].by == belan and casts[1].spell == S.HASTE,
     'the Red Mage bot fits Haste best: the bot casts it (one ranking, mate or bot alike)')
 check(player.vars.GAMBIT_CLAIM_BY == belan:getID(), 'the bot\'s cast is claimed on the target for every other gambit engine')
+-- (2026-12-09 review) the bot's run owns that claim (bots.lua claimForRequest, 20 s for one member): the dispatcher no longer
+-- writes its own few seconds over it
+check(player.vars.GAMBIT_CLAIM_UNTIL >= clock + 20, "the bot's own claim stands, not shortened to the cast time by the dispatcher")
 
 reset4()
 ayame.job, belan.job = 5, 5
@@ -503,6 +506,29 @@ check(R.landingEffect(S.PROTECTRA_II) == xi.effect.PROTECT, 'Protectra II proves
 check(R.landingEffect(S.HASTE, 'haste') == xi.effect.HASTE, 'Haste by its name')
 check(R.landingEffect(S.CURE) == nil, 'Cure leaves no effect to look for')
 GetSpell = realGetSpell
+
+-----------------------------------
+-- (2026-12-09 review) "attack" / "stop" in party chat to the bots are the bots' own order (BOTS_ATTACK_*): the squad mates follow
+-- only !squad attack (SQUAD_ATTACK_*), so a chat line never sends them in, and "stop" never ends a !squad attack
+-----------------------------------
+reset()
+crab.getTargID = function()
+    return 77
+end
+
+player.cursor = crab
+player.vars.SQUAD_ATTACK_TARGET = 0
+xi.bots.partyOrder(player, 'attack')
+pump()
+check(player.vars.BOTS_ATTACK_TARGET == 77 and player.vars.SQUAD_ATTACK_TARGET == 0,
+    '"attack": the bots order is set, the squad mates order is not')
+player.vars.SQUAD_ATTACK_TARGET = 55
+xi.bots.partyOrder(player, 'stop')
+pump()
+check(player.vars.BOTS_ATTACK_TARGET == 0 and player.vars.SQUAD_ATTACK_TARGET == 55, '"stop": the bots order ends, !squad attack stands')
+-- (xi.bots.squadOrder, the !squad stop handler, lies after the part of bots.lua loaded here: read in its source)
+local squadOrderSrc = src:match('xi%.bots%.squadOrder = function.-\nend') or ''
+check(squadOrderSrc:find("player:setLocalVar('BOTS_ATTACK_TARGET', 0)", 1, true) ~= nil, '!squad stop ends the bots chat order too')
 
 io.write(string.format('test_bots_party_requests: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -22,8 +22,13 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
-// XI: Forever Offline: which monsters are "the party's fight" (CTrustController::PartyFoes).
+class CBattleEntity;
+class CCharEntity;
+struct position_t;
+
+// XI: Forever Offline: which monsters are "the party's fight" (PartyFoes, squad_threat.cpp).
 //
 // (B1, 2026-11-25: a camp squad stood still while a linked monster or a monster's pet chewed on the party after the pulled one
 // died, and the puller went for the next one) A monster is part of the party's fight when it is alive, hostile, near enough to the
@@ -31,7 +36,8 @@
 // party (the player or a mate) is its target, or it has live enmity on one. A monster that is merely nearby, asleep, or fighting
 // somebody else is not. The pulled monster on its way in counts too once it is near enough, as it always did.
 //
-// Free of engine types so it can be unit tested on its own (src/test/tests/squad_threat_tests.cpp).
+// The rules are free of engine types so they can be unit tested on their own (src/test/tests/squad_threat_tests.cpp); only
+// PartyFoes, which applies them to the monsters the player sees, needs the engine (squad_threat.cpp).
 namespace squad::threat
 {
 
@@ -61,6 +67,10 @@ constexpr auto IsPartyFoe(const Foe& foe, const float radius) -> bool
 
     return foe.targetsParty || foe.partyEnmity;
 }
+
+// (B1, F2) the monsters fighting PMaster's party (IsPartyFoe) within radius of anchor, nearest first: one helper for the squad
+// mates' controller, the gambit engine and the bindings (it was CTrustController::PartyFoes)
+auto PartyFoes(CCharEntity* PMaster, const position_t& anchor, float radius) -> std::vector<CBattleEntity*>;
 
 // (2026-11-30, the owner: "fight on without me", opt-in !squad fighton) with the player's weapon sheathed, outside a camp, a squad
 // mate fights the party's fight (IsPartyFoe, around the player): it keeps the monster it already fights while that one is still

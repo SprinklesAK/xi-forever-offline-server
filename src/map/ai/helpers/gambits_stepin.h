@@ -55,8 +55,8 @@ auto IsAreaSelfSpell(const CSpell* PSpell, const CBattleEntity* PTarget, const C
 // after this long the spell is cast from where the caster stands (4 s if a fight began meanwhile, else 7 s)
 auto WaitFor(bool fighting) -> timer::duration;
 
-// the leader inside the spell and, out of a fight, every member of his party (squad mates, trusts and characters) that is
-// near the leader, alive, not fighting and not pulling
+// the leader inside the spell and, out of a fight, every member of his party that is near the leader, alive, not fighting and
+// not pulling: the squad mates, the bots the engine runs and the characters (retail trusts are not waited for)
 auto Covers(const CBattleEntity* PCaster, CCharEntity* PLeader, float radius) -> bool;
 
 // the party closes up around the leader for the next `seconds` (squad mates and bots read SQUAD_GATHER)
@@ -75,7 +75,7 @@ struct Moves
 
 // The step-in, one state machine for every member that plays by the squad's rules (squad mates and bots): the cast of an
 // area spell is held (Hold), the caster walks in and the party closes up (Tick), and the spell is cast once everyone the
-// spell is for stands inside it (Covers: the leader and his whole party, mates, trusts and characters alike), after WaitFor,
+// spell is for stands inside it (Covers: the leader and his party, squad mates, bots and characters alike), after WaitFor,
 // or at once when a fight begins. Never at a camp (the member keeps its spot) and never in a fight. The outcome is written
 // for a party chat request waiting on it (squad_cast_approach.h Var*), for mates and bots alike.
 class Walker
@@ -95,8 +95,10 @@ public:
 
     auto Waiting() const -> bool;
 
-private:
+    // the waiting spell is given up (no cast, GAMBIT_STEPIN cleared: the walk stops); its rule asks again later
     void Clear(CBattleEntity* POwner);
+
+private:
 
     SpellID           m_Spell{}; // (SpellID::None: nothing waits)
     timer::time_point m_Since{};

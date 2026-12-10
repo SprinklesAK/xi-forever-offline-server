@@ -4,7 +4,7 @@
   XI: Forever Offline (F21, 2026-11-27): the Gambits target ENEMY_ADD, "the nearest awake add" (Sleep, Sleep II, Foe
   Lullaby, Foe Lullaby II on a monster that joined the fight). Pure rules, shared by gambits_container.cpp and the tests.
 
-  - Candidates: the monsters fighting the party (CTrustController::PartyFoes, squad_threat.h), nearest to the caster first.
+  - Candidates: the monsters fighting the party (squad::threat::PartyFoes, squad_threat.h), nearest to the caster first.
   - Never the party's combat target: the player's battle target while the player is engaged, else the monster most squad
     mates are fighting (a camp the player is not fighting at). The caster's own target is an add like any other when it
     is not that one.

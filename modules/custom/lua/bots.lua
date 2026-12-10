@@ -115,17 +115,11 @@ end
 -- With you counts both kinds). True while it has such a spot (it walks there once more than the spot's slack away); false: its
 -- usual place (no choice, the monster is on it, another monster, the tank out of a heal's reach). dist: a caster's distance.
 local function positionTurn(bot, leader, target, melee, dist)
-    local positionSpot = rawget(_G, 'SquadPositionSpot')
-    if
-        positionSpot == nil or
-        leader == nil or
-        target == nil or
-        not target:isAlive()
-    then
+    if leader == nil or target == nil or not target:isAlive() then
         return false
     end
 
-    local spot = positionSpot(leader, bot, target, melee, dist or 0)
+    local spot = SquadPositionSpot(leader, bot, target, melee, dist or 0)
     if spot == nil then
         return false
     end
@@ -201,20 +195,10 @@ xi.bots.thiefTurn = function(bot, target, leader)
     -- (2026-12-06, parity audit gap 4) !squad position <bot> behind | ta, as for a squad mate: always behind the target, or
     -- your Trick Attack partner spot
     -- (2026-12-09, unification phase 4c) the spot the party's spacing service gives it (positionTurn: the arc and the TA partner
-    -- spot shared with the squad mates); on an older map server its own spot as before
+    -- spot shared with the squad mates)
     local pos = bot:getLocalVar('SQUAD_POSITION')
-    if (pos == 1 or pos == 2) and rawget(_G, 'SquadPositionSpot') ~= nil then
-        if positionTurn(bot, leader, target, true) and lvl < 15 then
-            return true
-        end
-    elseif pos == 1 or pos == 2 then
-        local spot = thiefSpot(bot, target, pos == 1 and 1 or 3, leader)
-        if spot and not (tank ~= nil and tank:getID() == id) then
-            thiefMove(bot, spot)
-            if lvl < 15 then
-                return true
-            end
-        end
+    if (pos == 1 or pos == 2) and positionTurn(bot, leader, target, true) and lvl < 15 then
+        return true
     end
 
     if lvl < 15 then
@@ -371,11 +355,7 @@ xi.bots.fightPause = function(bot, st, leader, target)
     local id, now = bot:getID(), os.time()
     -- (2026-12-09, unification phase 4b) the engage delay is the squad mates' own (squad_engage.h EngageDelayPassed through
     -- SquadEngageDelayPassed): the wait for this monster is kept on the bot the same way
-    local delayPassed = rawget(_G, 'SquadEngageDelayPassed')
-    if
-        type(delayPassed) == 'function' and not bot:isEngaged() and not st.restFight and
-        not delayPassed(bot, target)
-    then
+    if not bot:isEngaged() and not st.restFight and not SquadEngageDelayPassed(bot, target) then
         return true
     end
 
@@ -859,7 +839,6 @@ end
 -- or the menu's Puller list): it picks a monster the way the squad puller does (your pull levels and monster
 -- picks), shoots it if it has a ranged weapon or tags it, and runs it back to camp.
 -----------------------------------
-local CAMP_FIGHT = 20 -- (the camp fight radius when this xi_map has no SquadCampFightRadius)
 local CAMP_PULL_GIVE_UP = 120  -- seconds before a pull that went nowhere is dropped
 local CAMP_PULL_FLEE_HP = 40
 
@@ -880,25 +859,17 @@ end
 -- (2026-12-06, parity audit gap 1) the monster of your !squad attack order, nil when there is none. (2026-12-09, unification
 -- phase 4b) the squad mates' own rules (squad_engage.h OrderedTarget through SquadOrderedTarget): alive, a monster, in your
 -- zone, within 60 yalms of you, looked at in the last 15 s (each look renews it); otherwise the order is over.
+-- (2026-12-09 review) and the party chat "attack" to the bots (xi.bots.partyOrder), kept apart from the !squad attack order
+-- (SquadBotOrderedTarget, the same rules) so the squad mates never follow a chat line meant for the bots; that one first.
 xi.bots.orderedTarget = function(leader)
-    local f = rawget(_G, 'SquadOrderedTarget')
-    if type(f) ~= 'function' then
-        return nil
-    end
-
-    return f(leader)
+    return SquadBotOrderedTarget(leader) or SquadOrderedTarget(leader)
 end
 
 -- (2026-12-06, parity audit gap 6) !squad fighton (your char var SQUAD_FIGHT_ON): you sheathed or never drew, and a monster
 -- is fighting the party within 25 yalms of you: the bot fights on, as a squad mate does. Not after !squad stop, and not at a
 -- camp (its own rules). (2026-12-09) the squad mates' own decision (squad_engage.h FightOnTarget through SquadFightOnTarget).
 xi.bots.fightOnTarget = function(bot, leader)
-    local f = rawget(_G, 'SquadFightOnTarget')
-    if type(f) ~= 'function' then
-        return nil
-    end
-
-    return f(leader, bot)
+    return SquadFightOnTarget(leader, bot)
 end
 
 -- (2026-12-06, parity audit gap 5) its gambit engine holds an area spell (Protectra, Shellra ...) until it stands close enough
@@ -981,16 +952,14 @@ end
 local function campTarget(leader, c, st)
     -- (2026-12-06, parity audit gap 8) the monster the puller brought first (SQUAD_CAMP_FOCUS on you); (2026-12-09) the squad
     -- mates' own campFocus (squad_engage.h CampFocus through SquadCampFocus)
-    local focusOf = rawget(_G, 'SquadCampFocus')
-    local focus = type(focusOf) == 'function' and focusOf(leader, c.x, c.y or leader:getYPos(), c.z) or nil
+    local focus = SquadCampFocus(leader, c.x, c.y or leader:getYPos(), c.z)
     if focus then
         return focus
     end
 
     -- (2026-12-09, unification phase 4b) your camp fight radius (!squad camp fight 5-20, SQUAD_CAMP_FIGHT), as for the squad
     -- mates; before, bots always fought out to 20 yalms
-    local radiusOf = rawget(_G, 'SquadCampFightRadius')
-    local campFight = type(radiusOf) == 'function' and radiusOf(leader) or CAMP_FIGHT
+    local campFight = SquadCampFightRadius(leader)
 
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
@@ -1014,14 +983,11 @@ local function campTarget(leader, c, st)
 
     -- (2026-11-30, Discord SprinklesAK "camp ignores monsters attacking the party") a monster on someone in the party
     -- near camp counts too, also before anyone has engaged it (the squad camp's rule: SquadPartyFoes, squad_threat.h)
-    local f = rawget(_G, 'SquadPartyFoes')
-    if type(f) == 'function' then
-        local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, campFight)
-        if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
-            local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and nearCamp(c, t, campFight) then
-                return t
-            end
+    local ok, n, _, targ = pcall(SquadPartyFoes, leader, c.x, c.y or leader:getYPos(), c.z, campFight)
+    if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
+        local t = GetMobByID(0x1000000 + leader:getZoneID() * 4096 + targ)
+        if t and t:isAlive() and t:getObjType() == xi.objType.MOB and nearCamp(c, t, campFight) then
+            return t
         end
     end
 
@@ -1030,46 +996,28 @@ end
 
 -- its own spot around the camp (so a few bots don't stand inside each other). (2026-12-09, unification phase 4c) its slot among
 -- the party's five camp spots (SquadCampSpot, squad_spacing.h), the one a squad mate in its place holds, so a mate and a bot never
--- share one; a new slot (a member came or left) is taken at once. Where that spot is no walkable ground, or on an older map
--- server, a random walkable spot 2-4 yalms out as before.
+-- share one; a new slot (a member came or left) is taken at once. Where that spot is no walkable ground, the camp spot itself.
 local function campSpot(bot, st, c)
-    local campSpotOf = rawget(_G, 'SquadCampSpot')
-    local slot = nil
-    if campSpotOf ~= nil then
-        local x, y, z = campSpotOf(bot, c.x, c.y, c.z)
-        slot = { x = x, y = y, z = z }
-    end
-
+    local x, y, z = SquadCampSpot(bot, c.x, c.y, c.z)
+    local slot = { x = x, y = y, z = z }
     if
         not st.campSpot or
         st.campSpot.zone ~= c.zone or
         st.campSpot.cx ~= c.x or
         st.campSpot.cz ~= c.z or
-        (slot and (st.campSpot.sx ~= slot.x or st.campSpot.sz ~= slot.z))
+        st.campSpot.sx ~= slot.x or
+        st.campSpot.sz ~= slot.z
     then
-        -- (2026-11-19, Impending Descent: still no rest at camp) a random spot could be inside a rock or off the
-        -- navmesh; the bot then walked at it for ever and never counted as there, so it never sat. Only walkable spots
-        -- now (else the camp spot itself), and campStuck() below settles a bot that can't get any closer.
+        -- (2026-11-19, Impending Descent: still no rest at camp) a spot inside a rock or off the navmesh kept the bot walking at
+        -- it for ever, so it never sat: an unwalkable slot is the camp spot itself (as a squad mate's CampHold), and
+        -- campStuck() below settles a bot that can't get any closer.
         local zone = bot:getZone()
-        local spot = nil
-        if
-            slot and
-            (not zone or not zone.isNavigablePoint or zone:isNavigablePoint(slot))
-        then
+        local spot = { x = c.x, y = c.y, z = c.z }
+        if not zone or not zone.isNavigablePoint or zone:isNavigablePoint(slot) then
             spot = slot
         end
 
-        for _ = 1, spot and 0 or 8 do
-            local a, r = math.random() * 2 * math.pi, 2 + math.random() * 2
-            local p = { x = c.x + math.cos(a) * r, y = c.y, z = c.z + math.sin(a) * r }
-            if not zone or not zone.isNavigablePoint or zone:isNavigablePoint(p) then
-                spot = p
-                break
-            end
-        end
-
-        spot = spot or { x = c.x, y = c.y, z = c.z }
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z, sx = slot and slot.x, sz = slot and slot.z }
+        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z, sx = slot.x, sz = slot.z }
         st.campNear, st.campStuck = nil, 0
     end
 
@@ -1619,10 +1567,9 @@ think = function(bot, token)
             -- mates' own decision (squad_engage.h JoinsMasterFight through SquadJoinsFight): "normal" joins after your melee swing
             -- (before: after any action of yours on it), and a join already under way (its attack sent, or its engage delay
             -- running) goes on. The swing counts for ENGAGE_SWING_MS, the squad's 1 s plus this think interval.
-            local joins = rawget(_G, 'SquadJoinsFight')
             if
-                target and bot:getGambitsEnabled() and type(joins) == 'function' and not bot:isEngaged() and
-                st.attacking ~= target:getID() and not joins(leader, bot, ENGAGE_SWING_MS)
+                target and bot:getGambitsEnabled() and not bot:isEngaged() and
+                st.attacking ~= target:getID() and not SquadJoinsFight(leader, bot, ENGAGE_SWING_MS)
             then
                 target = nil
             end
@@ -1632,6 +1579,12 @@ think = function(bot, token)
             if target == nil and bot:getGambitsEnabled() then
                 target = xi.bots.orderedTarget(leader) or xi.bots.fightOnTarget(bot, leader)
             end
+        end
+
+        -- (2026-12-09 review) nothing to fight (no camp fight; you not fighting and no order): no engage delay runs any more, as
+        -- a squad mate's controller drops it (EngageWaitReset), so the next fight waits again, also with a monster of the same id
+        if target == nil and (camp or not leader:isEngaged()) then
+            SquadEngageWaitReset(bot)
         end
 
         -- (2026-12-09 unification audit) no skillchain wait here any more: since #69 no member gets an opener / closer role
@@ -1683,7 +1636,7 @@ think = function(bot, token)
                         xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...)
                     elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                         -- (unified gambits: !squad position <bot> withyou) (2026-12-09, unification phase 4c) its own spot next to
-                        -- you, counted with the mates set to With you (positionTurn); on an older map server 2.5 yalms from you
+                        -- you, counted with the mates set to With you (positionTurn); without one (no live monster) 2.5 yalms from you
                         if not positionTurn(bot, leader, target, false) then
                             BotFollow(id, leader, 2.5)
                         end
@@ -1863,12 +1816,7 @@ think = function(bot, token)
                     -- squad mates (SQUAD_IDLEFUN.botRing, squad.lua), not the follow line
                     local now = os.time()
                     local gather = leader:getLocalVar('SQUAD_GATHER') > now
-                    local followDistance = rawget(_G, 'SquadFollowDistance')
-                    local dist = followDistance and followDistance(leader, gather)
-                    if dist == nil then
-                        local style = leader:getCharVar('SQUAD_FOLLOW')
-                        dist = (gather and 1.5) or (style == 1 and 2.1) or (style == 2 and 5.4) or 3
-                    end
+                    local dist = SquadFollowDistance(leader, gather)
 
                     local idleFun = rawget(_G, 'SQUAD_IDLEFUN')
                     local ring = nil
@@ -4266,19 +4214,20 @@ xi.bots.partyOrder = function(player, text)
                     st.releaseNow = true -- (the dead branch of its brain sends it to its Home Point)
                 end
             elseif word == 'stop' then
-                player:setLocalVar('SQUAD_ATTACK_TARGET', 0) -- (the party's attack order ends, as !squad stop)
+                player:setLocalVar('BOTS_ATTACK_TARGET', 0) -- (the bots' chat order ends; !squad attack is the squad's own)
                 st.attacking = nil
                 BotAttackOff(id)
                 BotStop(id)
             elseif word == 'attack' then
                 local t = player:getCursorTarget() or player:getTarget()
                 if t and t:isAlive() and t:getObjType() == xi.objType.MOB then
-                    -- (2026-12-09 unification audit: it attacked for a second, then let go while you were not fighting) the
-                    -- party's attack order, the one !squad attack writes (squad.lua xi.squad.attackOrder): the bot keeps to it
-                    -- through xi.bots.orderedTarget, as a squad mate through CTrustController::OrderedTarget
-                    player:setLocalVar('SQUAD_ATTACK_TARGET', t:getTargID())
-                    player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
-                    player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
+                    -- (2026-12-09 unification audit: it attacked for a second, then let go while you were not fighting) an
+                    -- attack order the bot keeps to through xi.bots.orderedTarget, with the rules of !squad attack (squad_engage.h
+                    -- OrderedTarget). (2026-12-09 review) the bots' own (BOTS_ATTACK_*): a chat line to the bots never sends the
+                    -- squad mates in, and "stop" here never ends a !squad attack
+                    player:setLocalVar('BOTS_ATTACK_TARGET', t:getTargID())
+                    player:setLocalVar('BOTS_ATTACK_ZONE', player:getZoneID())
+                    player:setLocalVar('BOTS_ATTACK_SEEN', os.time())
                     st.attacking = t:getID()
                     BotAttack(id, t)
                     BotFollow(id, t, MELEE_STOP)
@@ -4304,6 +4253,10 @@ end
 -- party did not talk back, did not take "follow" / "stay" / "release", and did not cast what you asked for. It has
 -- its own name now; party chat goes to the handler above again.
 xi.bots.squadOrder = function(player, word, mob)
+    if word == 'stop' then
+        player:setLocalVar('BOTS_ATTACK_TARGET', 0) -- (!squad stop ends the bots' chat order too)
+    end
+
     local n = 0
     for _, member in pairs(player:getParty() or {}) do
         local id = member:getID()

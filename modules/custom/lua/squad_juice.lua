@@ -187,7 +187,11 @@ function juice.tick(mob)
             return false
         end
 
-        juice.tellDrunk(owner, mob, info, false, carried[itemId] - 1)
+        -- (said once the bottle is out of its bag: a use can still be stopped)
+        members.whenUsed(mob, itemId, carried[itemId], function(bot, master, left)
+            juice.tellDrunk(master, bot, info, false, left)
+        end)
+
         return true
     end
 

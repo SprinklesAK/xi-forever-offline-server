@@ -19,7 +19,6 @@
 ===========================================================================
 */
 
-#include "gambits_stepin.h"
 #include "squad_engage.h"
 
 #include "ai/ai_container.h"
@@ -49,31 +48,31 @@ auto Stamp(const timer::time_point now) -> uint32
 
 } // namespace
 
-auto OrderedTarget(CCharEntity* PMaster) -> CBattleEntity*
+auto OrderedTarget(CCharEntity* PMaster, const OrderVars& vars) -> CBattleEntity*
 {
     if (PMaster == nullptr)
     {
         return nullptr;
     }
 
-    const uint32 targid = PMaster->GetLocalVar("SQUAD_ATTACK_TARGET");
+    const uint32 targid = PMaster->GetLocalVar(vars.target);
     if (targid == 0)
     {
         return nullptr;
     }
 
     const uint32 now  = earth_time::timestamp();
-    const uint32 seen = PMaster->GetLocalVar("SQUAD_ATTACK_SEEN");
+    const uint32 seen = PMaster->GetLocalVar(vars.seen);
     auto*        PMob = dynamic_cast<CMobEntity*>(PMaster->GetEntity(static_cast<uint16>(targid), TYPE_MOB));
     if (PMob == nullptr || PMob->isDead() || PMob->status == xi::Status::Disappear || PMob->allegiance != xi::Allegiance::Mob ||
-        PMaster->isDead() || PMaster->GetLocalVar("SQUAD_ATTACK_ZONE") != static_cast<uint32>(static_cast<uint16>(PMaster->getZone())) ||
+        PMaster->isDead() || PMaster->GetLocalVar(vars.zone) != static_cast<uint32>(static_cast<uint16>(PMaster->getZone())) ||
         now > seen + OrderStaleSec || distance(PMob->loc.p, PMaster->loc.p) > OrderLeash)
     {
-        PMaster->SetLocalVar("SQUAD_ATTACK_TARGET", 0);
+        PMaster->SetLocalVar(vars.target, 0);
         return nullptr;
     }
 
-    PMaster->SetLocalVar("SQUAD_ATTACK_SEEN", now);
+    PMaster->SetLocalVar(vars.seen, now);
     return PMob;
 }
 
@@ -91,7 +90,7 @@ auto FightOnTarget(CCharEntity* PMaster, const CBattleEntity* PMember) -> CBattl
         return nullptr; // (a camp has its own fight rules)
     }
 
-    const auto            foes = CTrustController::PartyFoes(PMaster, PMaster->loc.p, squad::threat::FightOnRadius);
+    const auto            foes = squad::threat::PartyFoes(PMaster, PMaster->loc.p, squad::threat::FightOnRadius);
     std::vector<uint32_t> ids;
     ids.reserve(foes.size());
     for (const auto* PFoe : foes)

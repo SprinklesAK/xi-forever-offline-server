@@ -22,15 +22,15 @@
 #include "gambits_container.h"
 #include "gambits_reach.h"
 #include "gambits_sata.h"
+#include "gambits_stepin.h"
 #include "gambits_support.h"
 #include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
 #include "squad_engage.h"
 #include "squad_pact_rule.h"
-#include "squad_reaction.h"
 #include "squad_party_role.h"
+#include "squad_reaction.h"
 #include "squad_roll_pick.h"
-#include "gambits_stepin.h"
 #include "squad_threat.h"
 #include "squad_tp_rule.h"
 #include "trust_enmity_target.h"
@@ -316,8 +316,9 @@ auto HasRuleAnswerer(CBattleEntity* POwner, const char* listener) -> bool
         return true;
     }
 
+    // (keyed by name, not by entity id: ids are reused; the names of a server run are few)
     static std::set<std::string> told;
-    if (told.insert(fmt::format("{}:{}", POwner->id, listener)).second)
+    if (told.insert(fmt::format("{}:{}", POwner->getName(), listener)).second)
     {
         ShowWarning(fmt::format("[gambit] {}: a rule needs {} but nothing answers it on this member: the rule never acts", POwner->getName(), listener));
     }
@@ -2675,7 +2676,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const auto*  PEnemy    = POwner->GetBattleTarget();
                 if (PMaster != nullptr && PEnemy != nullptr && !PEnemy->isDead())
                 {
-                    for (const auto* PFoe : CTrustController::PartyFoes(PMaster, PEnemy->loc.p, radius))
+                    for (const auto* PFoe : squad::threat::PartyFoes(PMaster, PEnemy->loc.p, radius))
                     {
                         count += PFoe->GetHPP() > hpAbove ? 1 : 0;
                     }
@@ -3809,9 +3810,6 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
     return std::make_pair(static_cast<int64>(since), static_cast<int64>(duration));
 }
 
-// XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
-// sub job's lower tier first): true when another squad mate of the party, alive and within 20 yalms, can cast a higher tier of
-// spellId's area buff (Protectra or Shellra; the tiers of a family have rising spell ids) right now. Any other spell: false.
 // a squad mate's request from the player found it busy: squad_requests.lua sets SQUAD_REQ_HOLD (os.time() epoch seconds) a few
 // seconds ahead and renews it each second while the request waits. (2026-12-09, unification phase 4) a bot answering a
 // request sets the same (bots.lua; before, GAMBIT_REQUEST_UNTIL, read only before a bot's cast: its abilities and weapon skills
@@ -3821,8 +3819,52 @@ auto CGambitsContainer::RequestHold() const -> bool
     return POwner->GetLocalVar("SQUAD_REQ_HOLD") > nowSeconds() && CompanionRules();
 }
 
+auto CGambitsContainer::CastsAreaBuffAbove(const uint16 family, const SpellID spellId) const -> bool
+{
+    if (RequestHold() || Spells() == nullptr)
+    {
+        return false;
+    }
+
+    return std::ranges::any_of(gambits, [&](const Gambit_t& gambit)
+                               {
+                                   return std::ranges::any_of(gambit.actions, [&](const Action_t& action)
+                                                              {
+                                                                  if (action.reaction != G_REACTION::MA)
+                                                                  {
+                                                                      return false;
+                                                                  }
+
+                                                                  if (action.select == G_SELECT::HIGHEST && action.select_arg == family)
+                                                                  {
+                                                                      const auto best = Spells()->GetBestAvailable(static_cast<SPELLFAMILY>(family));
+                                                                      return best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId);
+                                                                  }
+
+                                                                  if (action.select != G_SELECT::SPECIFIC || action.select_arg <= static_cast<uint16>(spellId))
+                                                                  {
+                                                                      return false;
+                                                                  }
+
+                                                                  const auto  named  = static_cast<SpellID>(action.select_arg);
+                                                                  auto*       PNamed = spell::GetSpell(named);
+                                                                  return PNamed != nullptr && PNamed->getSpellFamily() == family && Spells()->GetAvailable(named).has_value();
+                                                              });
+                               });
+}
+
+// XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
+// sub job's lower tier first): true when another member of the party that plays by the squad's rules, alive and within 20
+// yalms, would cast a higher tier of spellId's area buff (Protectra or Shellra; the tiers of a family have rising spell ids)
+// right now. Any other spell: false.
+// (2026-12-09 review) only a member that would cast it (CastsAreaBuffAbove: its engine runs, no request holds it, a rule of
+// its casts that family): one that merely knows the spell left the lower tier uncast for ever. And a member left waiting longer
+// than AreaBuffWaitMost casts its own tier anyway (the other one is resting, walking, out of MP ...).
 auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> bool
 {
+    constexpr auto AreaBuffWaitMost = 20s; // the longest a member leaves its own tier to another one
+    constexpr auto AreaBuffWaitGap  = 10s; // not asked for this long: the next wait starts afresh
+
     auto* PSpell  = spell::GetSpell(spellId);
     auto* PMaster = Master();
     if (PSpell == nullptr || PMaster == nullptr)
@@ -3837,7 +3879,7 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> 
     }
 
     // (2026-12-09, unification phase 4) every member that plays by the squad's rules, bots included: a WHM bot with Protectra
-    // IV is waited for as a squad mate with it is (the spells it can cast now: its engine's host)
+    // IV is waited for as a squad mate with it is
     bool higher = false;
     // clang-format off
     PMaster->ForPartyWithTrusts([&](CBattleEntity* PMember)
@@ -3848,20 +3890,34 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const SpellID spellId) const -> 
             return;
         }
 
-        auto* PContainer = ContainerOf(PMember);
-        if (PContainer == nullptr || PContainer->Spells() == nullptr)
-        {
-            return;
-        }
-
-        if (const auto best = PContainer->Spells()->GetBestAvailable(family); best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
-        {
-            higher = true;
-        }
+        const auto* PContainer = ContainerOf(PMember);
+        higher = PContainer != nullptr && PContainer->CastsAreaBuffAbove(static_cast<uint16>(family), spellId);
     });
     // clang-format on
 
-    return higher;
+    const std::size_t slot = [&]() -> std::size_t
+    {
+        if (family == SPELLFAMILY_SHELLRA)
+        {
+            return 1;
+        }
+
+        return 0;
+    }();
+    const auto now = timer::now();
+    if (!higher)
+    {
+        m_AreaBuffWaitSince[slot] = {};
+        return false;
+    }
+
+    if (m_AreaBuffWaitSince[slot] == timer::time_point{} || now - m_AreaBuffWaitSeen[slot] > AreaBuffWaitGap)
+    {
+        m_AreaBuffWaitSince[slot] = now;
+    }
+
+    m_AreaBuffWaitSeen[slot] = now;
+    return now - m_AreaBuffWaitSince[slot] <= AreaBuffWaitMost;
 }
 
 // currently only used for Uka Totlihn to determin what samba to use.
@@ -4055,7 +4111,7 @@ auto CGambitsContainer::WakeTargetNow() const -> CBattleEntity*
 
     if (PWake == nullptr)
     {
-        const auto foes = CTrustController::PartyFoes(PMaster, POwner->loc.p, squad::threat::FightOnRadius);
+        const auto foes = squad::threat::PartyFoes(PMaster, POwner->loc.p, squad::threat::FightOnRadius);
         if (!foes.empty())
         {
             PWake = foes.front();
@@ -4122,7 +4178,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         return PMob->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SleepI, xi::StatusEffect::SleepIi, xi::StatusEffect::Lullaby });
     };
 
-    for (auto* PFoe : CTrustController::PartyFoes(PMaster, POwner->loc.p, reach + 10.0f))
+    for (auto* PFoe : squad::threat::PartyFoes(PMaster, POwner->loc.p, reach + 10.0f))
     {
         if (PFoe == nullptr || PFoe->isDead())
         {

@@ -67,17 +67,29 @@ function leader:printToPlayer(text, channel, name)
 end
 
 GetPlayerByID = function(id)
-    return id == 1 and leader or nil
+    if id == 1 then
+        return leader
+    end
+
+    return _G.bots[id]
 end
 
--- BotUseItem: the item the bot uses, taken out of its bag
+-- BotUseItem: the item the bot uses, taken out of its bag (interrupted: the packet went out, the item stays)
 local used = {}
+local interrupted = false
 BotUseItem = function(id, container, slot)
     local bot = assert(_G.bots[id])
-    local item = table.remove(bot.bag, slot)
+    local item = bot.bag[slot]
+    if not interrupted then
+        table.remove(bot.bag, slot)
+    end
+
     used[#used + 1] = item
     return true
 end
+
+-- the entities' timers (members.whenUsed looks at the bag again a moment later): run by turn()
+local timers = {}
 
 _G.bots = {}
 local function entity(t)
@@ -163,6 +175,12 @@ local function entity(t)
         return nil
     end
 
+    function e:timer(ms, fn)
+        timers[#timers + 1] = function()
+            fn(self)
+        end
+    end
+
     function e:getItems()
         local list = {}
         for i, id in ipairs(self.bag) do
@@ -203,6 +221,12 @@ local function turn(bot, st)
     st = st or {}
     P.memberTick(bot, st)
     P.upkeep(bot, st)
+    local due = timers
+    timers = {}
+    for _, fn in ipairs(due) do
+        fn()
+    end
+
     return used[1]
 end
 
@@ -246,6 +270,20 @@ b = entity({ id = 1015, job = xi.job.WAR, maxMp = 0, engaged = false, bag = { an
 check(turn(b) == antidote, 'poisoned after the fight: uses its Antidote (not only while engaged)')
 b = entity({ id = 1016, bag = { remedy, echo }, effects = { [xi.effect.SILENCE] = true } })
 check(turn(b) == echo, 'Echo Drops before a Remedy for Silence (squad_meds.lua meds.order)')
+
+-- (2026-12-09 review) the use is said only once the item is out of its bag (members.whenUsed): an interrupted use says nothing,
+-- and the next try (after the item gap) uses it
+local lines = #said
+interrupted = true
+b = entity({ id = 1017, bag = { echo }, effects = { [xi.effect.SILENCE] = true } })
+check(turn(b) == echo and #said == lines, 'an interrupted Echo Drops (still in its bag): no "*uses Echo Drops*" line')
+interrupted = false
+b.vars.GAMBIT_ITEM_AT = 0
+check(turn(b) == echo and #said == lines + 1 and #b.bag == 0, 'the next try uses it and says so then')
+b = entity({ id = 1018, mpp = 50, bag = { orange, orange } })
+interrupted = true
+check(turn(b) == orange and #said == lines + 1, 'an interrupted juice: no "*drinks*" line')
+interrupted = false
 
 -- 5. one item at a time: a use 5 s ago holds the next one
 b = entity({ id = 1012, mpp = 50, bag = { orange } })

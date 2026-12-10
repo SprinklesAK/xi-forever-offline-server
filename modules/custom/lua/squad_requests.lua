@@ -499,15 +499,25 @@ end
 -- bots mark a line they act on or answer (xi.squad.botTookLine), and the mate's answer waits R.BOT_WAIT_MS for that. With no
 -- bot in the party the answer comes at once, as before.
 R.BOT_WAIT_MS = 400
-R.botLines = R.botLines or {} -- [player id] = { text = 'normalised', untilT = time }
+R.botLines = R.botLines or {} -- [player id] = { ['normalised line'] = until }: every line a bot took in the last R.LINE_SECONDS
 
 function R.botTook(player, text)
-    R.botLines[idOf(player)] = { text = norm(text), untilT = now() + R.LINE_SECONDS }
+    local key = idOf(player)
+    local lines = R.botLines[key] or {}
+    R.botLines[key] = lines
+    for line, untilT in pairs(lines) do
+        if untilT <= now() then
+            lines[line] = nil
+        end
+    end
+
+    lines[norm(text)] = now() + R.LINE_SECONDS
 end
 
 function R.botTookLine(player, text)
-    local line = R.botLines[idOf(player)]
-    return line ~= nil and line.untilT > now() and line.text == norm(text)
+    local lines = R.botLines[idOf(player)]
+    local untilT = lines ~= nil and lines[norm(text)] or nil
+    return untilT ~= nil and untilT > now()
 end
 
 function R.partyHasBot(player)
@@ -528,22 +538,41 @@ function R.partyHasBot(player)
     return false
 end
 
-function R.replyUnlessBot(player, text, reply)
+-- reply(player, speaker): the mate's answer. speaker (optional): the member who answers; when the answer waits for the bots, it
+-- is looked up again by id in the party (a mate dismissed meanwhile says nothing, and no stale handle is used)
+function R.replyUnlessBot(player, text, speaker, reply)
     if text == nil or not R.partyHasBot(player) then
-        reply()
+        reply(player, speaker)
         return
     end
 
+    local speakerId = nil
+    if speaker ~= nil then
+        speakerId = speaker:getID()
+    end
+
     local ok = pcall(function()
-        player:timer(R.BOT_WAIT_MS, function()
-            if not R.botTookLine(player, text) then
-                reply()
+        player:timer(R.BOT_WAIT_MS, function(p)
+            if R.botTookLine(p, text) then
+                return
+            end
+
+            if speakerId == nil then
+                reply(p, nil)
+                return
+            end
+
+            for _, member in pairs(p:getPartyWithTrusts() or {}) do
+                if member:getID() == speakerId then
+                    reply(p, member)
+                    return
+                end
             end
         end)
     end)
 
     if not ok then
-        reply()
+        reply(player, speaker)
     end
 end
 
@@ -653,11 +682,11 @@ function R.cast(player, askedMates, everyone, spellId, spellName, named, text)
     end
 
     if not anyCast then
-        R.replyUnlessBot(player, text, function()
+        R.replyUnlessBot(player, text, failureSpeaker, function(p, voice)
             if worstFailure == 'far' then
-                R.sayFar(player, failureSpeaker, spellName, spellId, target)
+                R.sayFar(p, voice, spellName, spellId, target)
             else
-                report(player, failureSpeaker, spellName, worstFailure)
+                report(p, voice, spellName, worstFailure)
             end
         end)
     end
@@ -1173,12 +1202,12 @@ local function finish(req)
 
     if spell ~= nil and not req.acked then
         -- (2026-12-09, one chat pipeline) said only when no bot of the party took the line (R.replyUnlessBot)
-        R.replyUnlessBot(req.player, req.text, function()
+        R.replyUnlessBot(req.player, req.text, speaker or req.asked[1], function(p, voice)
             if worst == 'far' and worstUnit ~= nil and worstUnit.tiers[1] ~= nil then
                 -- (B9) the distance and the reach, and why the mate does not walk over (a fight, the camp)
-                R.sayFar(req.player, speaker or req.asked[1], spell, worstUnit.tiers[1].id, worstUnit.target)
+                R.sayFar(p, voice, spell, worstUnit.tiers[1].id, worstUnit.target)
             else
-                report(req.player, speaker or req.asked[1], spell, worst)
+                report(p, voice, spell, worst)
             end
         end)
     end
@@ -1426,7 +1455,14 @@ local function step(req)
                 if result == 'cast' then
                     req.speaker = req.speaker or a
                     unit.state, unit.id, unit.spellName = 'casting', b.id, b.name
-                    R.claim(req.player, unit.id, unit.target, a)
+                    -- (2026-12-09 review) a bot's request run puts the claims on its targets itself, for its whole list (bots.lua
+                    -- claimForRequest): here only the squad's own claim, so the later members of "protect all" keep theirs
+                    local claimer = a
+                    if how == 'bot' then
+                        claimer = nil
+                    end
+
+                    R.claim(req.player, unit.id, unit.target, claimer)
                     R.markLine(req.player, req.text)
                     -- (B4) each mate casting a spell on herself answers for her own cast, checked on her
                     if how == 'bot' then

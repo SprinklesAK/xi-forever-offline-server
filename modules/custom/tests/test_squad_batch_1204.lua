@@ -145,8 +145,10 @@ check(gc:find('TpRuleReady(tick)', 1, true) ~= nil and gc:find('!tpRuleHold', 1,
 -- (unified gambits) the cast target moved unchanged from trust_controller.cpp into gambits_cast_policy.cpp
 local castPolicy = readAll(SERVER .. '/src/map/ai/helpers/gambits_cast_policy.cpp') or ''
 check(castPolicy:find('squad::spelltarget::ForEnemyOnly', 1, true) ~= nil, 'R2: an enemy-only spell goes to the enemy')
-check(cpp:find('addWithPet(PMaster);', 1, true) ~= nil, 'R9: the pets are party members for Fight on')
-check(cpp:find('sp::HoldsWhileHated(', 1, true) ~= nil, 'R10: a Behind mate holds still under hate')
+-- (2026-12-09 review) PartyFoes is squad_threat.cpp's, and the chosen position step squad_spacing.cpp's (PlaceChosen)
+check(readAll(SERVER .. '/src/map/ai/helpers/squad_threat.cpp'):find('addWithPet(PMaster);', 1, true) ~= nil, 'R9: the pets are party members for Fight on')
+check(readAll(SERVER .. '/src/map/ai/helpers/squad_spacing.cpp'):find('sp::HoldsWhileHated(', 1, true) ~= nil and
+    cpp:find('squad::spacing::PlaceChosen(', 1, true) ~= nil, 'R10: a Behind mate holds still under hate')
 local te = readAll(SERVER .. '/src/map/entities/trust_entity.cpp')
 check(te:find('TrySquadHealingBreath()', 1, true) ~= nil, 'R7: the wyvern breathes when the dragoon finishes a spell')
 

@@ -297,6 +297,7 @@ enum State : int32_t
     StateTankTooFar = 5, // its usual place: from the spot behind, the tank would be out of a heal's reach
     StateThief      = 6, // the thief logic places it for Sneak / Trick Attack right now
     StateWithYou    = 7, // (2026-12-03) on its spot next to the player (With you)
+    StateDetour     = 8, // (2026-12-09) its usual place for a moment: its spot is reached only by a long way round
 };
 
 // (2026-12-04, Discord Jaymz: "a Behind mate with hate runs back and forth") while the enemy attacks a mate with a chosen

@@ -435,5 +435,27 @@ function members.useCarried(entity, itemId)
     return false, 'none'
 end
 
+members.USE_CHECK_MS = 2000 -- how long after a bot's item packet its bag is looked at again (members.whenUsed)
+
+-- (2026-12-09 review) BotUseItem only sends the item-use packet: a cast, a hit or a move can still stop the use. What a caller
+-- says about it ("*uses Echo Drops* (2 left)") waits USE_CHECK_MS, then the bot is found again by id and tell(bot, owner, left)
+-- runs only when one item fewer is in its bag (left: how many it has now; owner: members.ownerOf, found again too). The
+-- engine's own answer (SQUAD_ITEM_USED) is the started use, as a cast that started counts for a spell rule.
+function members.whenUsed(entity, itemId, before, tell)
+    local id = entity:getID()
+    entity:timer(members.USE_CHECK_MS, function()
+        local bot = GetPlayerByID(id)
+        if bot == nil then
+            return
+        end
+
+        local left = (members.carried(bot) or {})[itemId] or 0
+        local owner = members.ownerOf(bot)
+        if left < before and owner ~= nil then
+            tell(bot, owner, left)
+        end
+    end)
+end
+
 xi.squad.members = members
 return members

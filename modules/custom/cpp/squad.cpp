@@ -74,6 +74,7 @@
 #include "map/ai/helpers/squad_spacing.h"
 #include "map/ai/helpers/squad_gear_rules.h" // (2026-12-02) the look of a covering piece
 #include "map/ai/helpers/squad_spell_kind.h"
+#include "map/ai/helpers/squad_threat.h"
 #include "map/ai/helpers/pathfind/path_builder.h" // (SquadPathLength)
 #include "map/zone.h"
 #include "map/ai/states/magic_state.h"
@@ -1395,13 +1396,21 @@ auto toPetMember(CLuaBaseEntity* member) -> CBattleEntity*
         return nullptr;
     }
 
+    // a trust, or a character the squad's code runs: a bot, or you while the gambit engine runs you (!gambits on). Never you
+    // otherwise: your pet is your own
     auto* PEntity = member->GetBaseEntity();
-    if (PEntity->objtype != TYPE_TRUST && PEntity->objtype != TYPE_PC)
+    if (PEntity->objtype == TYPE_TRUST)
+    {
+        return static_cast<CBattleEntity*>(PEntity);
+    }
+
+    auto* PBattle = dynamic_cast<CBattleEntity*>(PEntity);
+    if (PEntity->objtype != TYPE_PC || (!battleutils::IsBotAccount(PBattle) && gambits::ContainerOf(PEntity) == nullptr))
     {
         return nullptr;
     }
 
-    return static_cast<CBattleEntity*>(PEntity);
+    return PBattle;
 }
 
 auto squadSpawnPet(CLuaBaseEntity* mate, const int petId) -> bool
@@ -2238,7 +2247,7 @@ auto squadPathLength(CLuaBaseEntity* player, const float x1, const float y1, con
 
 // Lua: SquadPartyFoes(player, x, y, z, radius) -> count, name of the nearest ("" when none), its targid (0 when none)
 // (B1, 2026-11-25) the monsters fighting the player's party within `radius` of the point: a link or a monster's pet still on the
-// party at camp keeps the next pull back (squad.lua campTick). The rule is CTrustController::PartyFoes / squad_threat.h.
+// party at camp keeps the next pull back (squad.lua campTick). The rule is squad::threat::PartyFoes (squad_threat.h).
 auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const float z, const float radius) -> std::tuple<int32, std::string, int32>
 {
     auto* PChar = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
@@ -2251,7 +2260,7 @@ auto squadPartyFoes(CLuaBaseEntity* player, const float x, const float y, const 
     anchor.x          = x;
     anchor.y          = y;
     anchor.z          = z;
-    const auto foes   = CTrustController::PartyFoes(PChar, anchor, radius > 0.0f ? radius : CTrustController::CampFightReach);
+    const auto foes   = squad::threat::PartyFoes(PChar, anchor, radius > 0.0f ? radius : CTrustController::CampFightReach);
     if (foes.empty())
     {
         return { 0, "", 0 };
@@ -2302,6 +2311,13 @@ auto engageLua(CBattleEntity* PEntity) -> std::optional<CLuaBaseEntity>
 auto squadOrderedTarget(CLuaBaseEntity* player) -> std::optional<CLuaBaseEntity>
 {
     return engageLua(squad::engage::OrderedTarget(engageChar(player)));
+}
+
+// Lua: SquadBotOrderedTarget(player) -> the monster of the player's party chat "attack" to the bots (bots.lua xi.bots.partyOrder),
+// or nil; the same rules as the !squad attack order, kept in other vars (BOTS_ATTACK_*) so the squad mates do not follow it
+auto squadBotOrderedTarget(CLuaBaseEntity* player) -> std::optional<CLuaBaseEntity>
+{
+    return engageLua(squad::engage::OrderedTarget(engageChar(player), squad::engage::BotOrder));
 }
 
 // Lua: SquadFightOnTarget(player, member) -> the party's fight for this member under !squad fighton, or nil
@@ -2359,6 +2375,16 @@ auto squadEngageDelayPassed(CLuaBaseEntity* member, CLuaBaseEntity* monster) -> 
     return squad::engage::EngageDelayPassed(PMember, engageBattle(monster), timer::now());
 }
 
+// Lua: SquadEngageWaitReset(member) -> no engage delay runs for the member any more: the player stopped fighting and nothing else
+// is to be fought (a squad mate's controller does the same), so the next fight, even with the same monster, waits again
+void squadEngageWaitReset(CLuaBaseEntity* member)
+{
+    if (auto* PMember = engageBattle(member); PMember != nullptr)
+    {
+        squad::engage::EngageWaitReset(PMember);
+    }
+}
+
 // XI: Forever Offline (2026-12-09, unification phase 4c) the party's spacing service (squad_spacing.h, squad_follow.h), the same
 // spots and distances a squad mate's controller takes, for bots.lua: a bot's chosen position, its camp hold spot and its follow
 // distance.
@@ -2379,13 +2405,6 @@ auto squadPositionSpot(CLuaBaseEntity* player, CLuaBaseEntity* member, CLuaBaseE
     }
 
     PMember->SetLocalVar("SQUAD_POS_RANGED", static_cast<uint32>(!melee)); // (the peers of the party read it: squad_spacing.cpp ChosenSpot)
-    const auto mode = static_cast<int32>(PMember->GetLocalVar("SQUAD_POSITION"));
-    if (mode != sp::Behind && mode != sp::TaPartner && mode != sp::WithYou)
-    {
-        PMember->SetLocalVar("SQUAD_POS_STATE", sp::StateNone);
-        return sol::lua_nil;
-    }
-
     const float radius = [&]
     {
         if (melee)
@@ -2396,32 +2415,14 @@ auto squadPositionSpot(CLuaBaseEntity* player, CLuaBaseEntity* member, CLuaBaseE
         return dist;
     }();
 
-    // (2026-12-04, Discord Jaymz) the monster on a Behind / TA partner member: it stays where it fights (squad_position.h)
-    const float reach = [&]
-    {
-        if (melee)
-        {
-            return PMember->GetMeleeRange(PTarget);
-        }
-
-        return radius + sp::RangedSlack;
-    }();
-    if (sp::HoldsWhileHated(mode, PTarget->GetBattleTarget() == PMember, distance(PMember->loc.p, PTarget->loc.p), reach))
-    {
-        PMember->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
-        return sol::lua_nil;
-    }
-
-    const auto chosen = squad::spacing::ChosenSpot(PMaster, PMember, PTarget, melee, radius);
-    PMember->SetLocalVar("SQUAD_POS_STATE", static_cast<uint32>(chosen.state));
+    // (2026-12-09 review) the squad mates' own step (squad_spacing.h PlaceChosen): the hold while the monster is on it, the spot,
+    // the detour hold, and SQUAD_POS_STATE / SQUAD_POS_ARC (the seconds of the tick clock, as a squad mate's controller counts them)
+    const auto nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(timer::now().time_since_epoch()).count());
+    const auto placed = squad::spacing::PlaceChosen(PMaster, PMember, PTarget, melee, radius, nowSec);
+    const auto& chosen = placed.chosen;
     if (!chosen.spot.has_value())
     {
         return sol::lua_nil;
-    }
-
-    if (chosen.state != sp::StateWithYou)
-    {
-        PMember->SetLocalVar("SQUAD_POS_ARC", chosen.arc);
     }
 
     auto out     = ::lua.create_table();
@@ -2481,7 +2482,7 @@ auto squadFoesOn(CLuaBaseEntity* mate) -> int32
     }
 
     int32 count = 0;
-    for (auto* PFoe : CTrustController::PartyFoes(PChar, PTrust->loc.p, 30.0f))
+    for (auto* PFoe : squad::threat::PartyFoes(PChar, PTrust->loc.p, 30.0f))
     {
         if (PFoe != nullptr && !PFoe->isDead() && PFoe->GetBattleTarget() == PTrust)
         {
@@ -2783,6 +2784,8 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadCampFightRadius", squadCampFightRadius);
         ::lua.set_function("SquadJoinsFight", squadJoinsFight);
         ::lua.set_function("SquadEngageDelayPassed", squadEngageDelayPassed);
+        ::lua.set_function("SquadEngageWaitReset", squadEngageWaitReset);
+        ::lua.set_function("SquadBotOrderedTarget", squadBotOrderedTarget);
         // (2026-12-09, unification phase 4c) the party's spacing service: chosen positions, camp spots, follow distance (squad_spacing.h)
         ::lua.set_function("SquadPositionSpot", squadPositionSpot);
         ::lua.set_function("SquadCampSpot", squadCampSpot);

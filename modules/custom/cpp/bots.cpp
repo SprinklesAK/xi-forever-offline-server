@@ -41,9 +41,9 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
-#include "map/autotranslate.h"
 #include "map/ai/helpers/squad_spacing.h"
 #include "map/ai/states/magic_state.h"
+#include "map/autotranslate.h"
 #include "map/entities/char_entity.h"
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
@@ -608,7 +608,12 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
 // of its walk. The same claims combatOccupants reads for the other bots.
 auto botPendingSpot(const CBattleEntity* PBody) -> std::optional<position_t>
 {
-    Bot* b = PBody ? botOf(PBody->id) : nullptr;
+    if (PBody == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    Bot* b = botOf(PBody->id);
     if (!b || !b->online || b->zoning)
     {
         return std::nullopt;

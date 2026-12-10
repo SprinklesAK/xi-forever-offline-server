@@ -81,8 +81,6 @@ public:
     auto GetTopEnmity() const -> CBattleEntity*;
     auto GetPartyPosition() const -> uint8;
 
-    // FFXI Offline squad (B1, F2): the monsters fighting PMaster's party within radius of anchor, nearest first (squad_threat.h)
-    static auto PartyFoes(CCharEntity* PMaster, const position_t& anchor, float radius) -> std::vector<CBattleEntity*>;
     static constexpr float CampFightReach = { 20.0f }; // = squad::engage::CampFightMost (squad.lua ATTACK_CAMP_REACH)
 
     // FFXI Offline squad (B5): true while this mate cannot get closer to the one it follows (squad_follow.h)

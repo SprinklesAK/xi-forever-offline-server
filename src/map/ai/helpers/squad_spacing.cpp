@@ -319,4 +319,59 @@ auto ChosenSpot(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTarg
     return out;
 }
 
+auto PlaceChosen(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTarget, const bool melee, const float radius, const uint32 nowSec)
+    -> Placement
+{
+    namespace sp = squad::position;
+    Placement out;
+    if (PMaster == nullptr || PBody == nullptr || PTarget == nullptr)
+    {
+        return out;
+    }
+
+    const auto mode = static_cast<int32>(PBody->GetLocalVar("SQUAD_POSITION"));
+    if (mode != sp::Behind && mode != sp::TaPartner && mode != sp::WithYou)
+    {
+        PBody->SetLocalVar("SQUAD_POS_STATE", sp::StateNone);
+        return out;
+    }
+
+    // (2026-12-04, Discord Jaymz) the enemy on a Behind / TA partner member: it stands still within reach (no usual melee
+    // closing, no declump), and takes its spot again once the hate moves on (squad_position.h HoldsWhileHated)
+    const float reach = [&]
+    {
+        if (melee)
+        {
+            return PBody->GetMeleeRange(PTarget);
+        }
+
+        return radius + sp::RangedSlack; // (a swing still lands)
+    }();
+    if (sp::HoldsWhileHated(mode, PTarget->GetBattleTarget() == PBody, distance(PBody->loc.p, PTarget->loc.p), reach))
+    {
+        out.hold         = true;
+        out.chosen.state = sp::StateEnemyOnIt;
+        PBody->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
+        return out;
+    }
+
+    out.chosen = ChosenSpot(PMaster, PBody, PTarget, melee, radius);
+
+    // (2026-12-09, soak U: a mate ran a 40 yalm loop to its arc spot and back) a detour hold runs: its usual place meanwhile
+    if (const uint32 detour = PBody->GetLocalVar("SQUAD_POS_DETOUR"); out.chosen.spot.has_value() && detour != 0 && nowSec - detour < DetourHoldSec)
+    {
+        out.chosen.spot.reset();
+        out.chosen.state = sp::StateDetour;
+        out.chosen.arc   = 0;
+    }
+
+    PBody->SetLocalVar("SQUAD_POS_STATE", static_cast<uint32>(out.chosen.state));
+    if (out.chosen.spot.has_value() && out.chosen.state != sp::StateWithYou)
+    {
+        PBody->SetLocalVar("SQUAD_POS_ARC", out.chosen.arc);
+    }
+
+    return out;
+}
+
 } // namespace squad::spacing

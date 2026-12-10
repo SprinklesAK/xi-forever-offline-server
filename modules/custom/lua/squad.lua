@@ -583,8 +583,18 @@ do
             chosen = 0
         end
 
+        -- (2026-12-09 review) a character keeps its local vars for its whole time in the zone: a Beastmaster bot that levelled kept
+        -- its low level jug pet. Its pick is made again when its level changed (a mate's level is fixed while it is out).
+        local lvl = mob:getMainLvl()
+        if
+            chosen ~= 0 and
+            mob:getObjType() == xi.objType.PC and
+            mob:getLocalVar('SQUAD_PET_PICK_LVL') ~= lvl
+        then
+            chosen = 0
+        end
+
         if chosen == 0 then
-            local lvl = mob:getMainLvl()
             local okPick, picked = pcall(function()
                 if job == jobIds.SMN then
                     -- (spells from scrolls on) a squad Summoner has the avatars you have pacts with: you win them in
@@ -611,6 +621,7 @@ do
             end)
             chosen = (okPick and picked and picked ~= 0) and picked or fixed
             mob:setLocalVar('SQUAD_PET_PICK', chosen)
+            mob:setLocalVar('SQUAD_PET_PICK_LVL', lvl)
         end
 
         return chosen
@@ -9118,6 +9129,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     [5] = 'at its usual place: from behind the monster the tank would be out of a heal\'s reach',
                     [6] = 'placed by its Thief abilities right now (Sneak / Trick Attack)',
                     [7] = 'next to you',
+                    [8] = 'at its usual place for a moment: its spot is only reached the long way round',
                 })[st] or 'not placed right now (not in a fight, or its job does not move in fights)'
                 say(player, string.format('Now: %s.', now))
             end

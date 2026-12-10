@@ -688,6 +688,7 @@ function S.summon(mob, name, now, has, reserve)
     mob:delMP(cost)
     mob:setLocalVar('SMN_LAST_PET', petIdOf(name))
     mob:setLocalVar('SQUAD_PET_PICK', petIdOf(name))
+    mob:setLocalVar('SQUAD_PET_PICK_LVL', mob:getMainLvl()) -- (squad.lua squadPetId: the pick stands at this level)
     local _, pet = currentAvatar(mob)
     if pet then
         pcall(function() pet:setMobAbilityEnabled(false) end) -- (no monster TP moves; the map server turns them off too)

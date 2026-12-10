@@ -149,7 +149,11 @@ function U.use(mob, itemId, deps)
             return false, why
         end
 
-        tellUsed(owner, mob, itemId, stock[itemId] - 1)
+        -- (said once the item is out of its bag: a use can still be stopped)
+        members.whenUsed(mob, itemId, stock[itemId], function(bot, master, left)
+            tellUsed(master, bot, itemId, left)
+        end)
+
         return true
     end
 

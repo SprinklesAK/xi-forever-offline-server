@@ -70,13 +70,15 @@ auto Covers(const CBattleEntity* PCaster, CCharEntity* PLeader, const float radi
         return true; // in a fight nobody is called off the monster for it
     }
 
-    // (2026-12-09, unification phase 4b) the leader's whole party: a squad mate waited only for the other squad mates, a bot for
-    // everyone; now both wait for everyone
+    // (2026-12-09, unification phase 4b) the leader's party: a squad mate waited only for the other squad mates, a bot for
+    // everyone. Now both wait for the members that play by the squad's rules (squad mates, bots the engine runs) and the
+    // characters (the player, other players, bots); never for a retail trust, which does not close up for it
     bool covered = true;
     // clang-format off
     PLeader->ForPartyWithTrusts([&](const CBattleEntity* PMember)
     {
-        if (PMember == nullptr || PMember == PCaster || PMember == PLeader || PMember->isDead() || PMember->PAI->IsEngaged() ||
+        if (PMember == nullptr || PMember == PCaster || PMember == PLeader ||
+            (PMember->objtype != TYPE_PC && !battleutils::PlaysBySquadRules(PMember)) || PMember->isDead() || PMember->PAI->IsEngaged() ||
             PMember->GetLocalVar("SQUAD_PULL_PHASE") != 0 || PMember->getZone() != PLeader->getZone() ||
             distance(PMember->loc.p, PLeader->loc.p) > MemberNear)
         {

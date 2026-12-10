@@ -23,9 +23,9 @@
 
 #include "ability.h"
 #include "ai/helpers/gambits_cast_policy.h"
-#include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
+#include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/squad_cast_approach.h"
 #include "ai/helpers/squad_engage.h"
 #include "ai/helpers/squad_follow.h"
@@ -56,9 +56,9 @@
 
 #include <algorithm>
 #include <array>
-#include <tuple>
-#include <optional>
 #include <cmath>
+#include <optional>
+#include <tuple>
 
 namespace
 {
@@ -113,107 +113,6 @@ auto campOf(const CBaseEntity* PTrust, position_t& camp) -> bool
 
 } // namespace
 
-// FFXI Offline squad (B1, 2026-11-25): the monsters fighting PMaster's party (the player, his party, the mates) within `radius`
-// of `anchor`, nearest first. The rule is squad_threat.h; the monsters looked at are the ones the player can see (his spawn
-// lists), which covers a camp he stands at and every fight a rule can reach.
-auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor, const float radius) -> std::vector<CBattleEntity*>
-{
-    std::vector<CBattleEntity*> out;
-    if (PMaster == nullptr)
-    {
-        return out;
-    }
-
-    std::vector<uint32> members;
-    // (2026-12-04, Discord Quaiton: "fights on does not work when pets are fighting links") the party's pets count too: yours,
-    // a party member's, and the squad's wyverns, avatars and beasts. A link that only fought a pet was nobody's fight.
-    const auto addWithPet = [&](const CBattleEntity* PMember)
-    {
-        members.push_back(PMember->id);
-        if (PMember->PPet != nullptr)
-        {
-            members.push_back(PMember->PPet->id);
-        }
-    };
-    addWithPet(PMaster);
-    // clang-format off
-    PMaster->ForPartyWithTrusts([&](const CBattleEntity* PMember)
-    {
-        addWithPet(PMember);
-    });
-    // clang-format on
-    for (const auto* PTrust : PMaster->PTrusts)
-    {
-        if (PTrust != nullptr)
-        {
-            addWithPet(PTrust);
-        }
-    }
-
-    const auto isMember = [&](const uint32 id)
-    {
-        return std::find(members.begin(), members.end(), id) != members.end();
-    };
-
-    std::vector<std::pair<float, CBattleEntity*>> found;
-    const auto consider = [&](CBaseEntity* PBase)
-    {
-        auto* PMob = dynamic_cast<CMobEntity*>(PBase);
-        if (PMob == nullptr || PMob->PEnmityContainer == nullptr)
-        {
-            return;
-        }
-
-        squad::threat::Foe foe;
-        foe.alive     = !PMob->isDead() && PMob->status != xi::Status::Disappear;
-        foe.hostile   = PMob->allegiance == xi::Allegiance::Mob;
-        foe.distance  = distance(PMob->loc.p, anchor);
-        foe.heightGap = PMob->loc.p.y - anchor.y;
-        if (const auto* PTarget = PMob->GetBattleTarget(); PTarget != nullptr)
-        {
-            foe.targetsParty = isMember(PTarget->id);
-        }
-
-        if (!foe.targetsParty)
-        {
-            for (const auto& [id, entry] : *PMob->PEnmityContainer->GetEnmityList())
-            {
-                if (entry.active && (entry.CE + entry.VE) > 0 && isMember(id))
-                {
-                    foe.partyEnmity = true;
-                    break;
-                }
-            }
-        }
-
-        if (squad::threat::IsPartyFoe(foe, radius))
-        {
-            found.emplace_back(foe.distance, PMob);
-        }
-    };
-
-    for (const auto& [id, PEntity] : PMaster->SpawnMOBList)
-    {
-        consider(PEntity);
-    }
-
-    for (const auto& [id, PEntity] : PMaster->SpawnPETList) // (a monster's pet: allegiance Mob; the players' pets are not)
-    {
-        consider(PEntity);
-    }
-
-    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b)
-              {
-                  return a.first < b.first;
-              });
-    for (const auto& [d, PFoe] : found)
-    {
-        out.push_back(PFoe);
-    }
-
-    return out;
-}
-
 // FFXI Offline squad (B1): the nearest monster fighting the party at this camp. The one a mate is pulling in is left to the pull
 // (squad.lua holds the camp until it is close, so nobody runs out to meet it), as before. (2026-12-01) The camp's focus first.
 auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
@@ -242,7 +141,7 @@ auto CTrustController::CampThreat(const position_t& camp) -> CBattleEntity*
     });
     // clang-format on
 
-    for (auto* PFoe : PartyFoes(PMaster, camp, squad::engage::CampFightRadius(PMaster)))
+    for (auto* PFoe : squad::threat::PartyFoes(PMaster, camp, squad::engage::CampFightRadius(PMaster)))
     {
         if (std::find(pulling.begin(), pulling.end(), PFoe->targid) == pulling.end())
         {
@@ -1461,47 +1360,29 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         return false;
     }
 
-    // (2026-12-04, Discord Jaymz) the enemy is on this Behind / TA partner mate: it stands still within reach (no usual
-    // melee closing, no declump), and takes its spot again once the hate moves on (squad_position.h HoldsWhileHated)
-    if (POwner->GetLocalVar("SQUAD_POSITION") != sp::WithYou)
+    // (2026-12-09 review) the chosen position step is the party's spacing service (squad_spacing.h PlaceChosen), the same one a
+    // bot's binding takes: the enemy on a Behind / TA partner mate holds it where it fights; the arc behind the enemy, the TA
+    // partner spot and With you count every companion of the party, bots too; a detour hold keeps its usual place
+    const auto nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
+    const auto placed = squad::spacing::PlaceChosen(PMaster, POwner, PTarget, melee, radius, nowSec);
+    if (placed.hold)
     {
-        const float distToEnemy = distance(POwner->loc.p, PTarget->loc.p);
-        const float reach       = melee ? POwner->GetMeleeRange(PTarget) : radius + sp::RangedSlack; // (a swing still lands)
-        if (sp::HoldsWhileHated(static_cast<int32>(POwner->GetLocalVar("SQUAD_POSITION")), PTarget->GetBattleTarget() == POwner, distToEnemy, reach))
-        {
-            m_PositionPlaced = true;
-            POwner->SetLocalVar("SQUAD_POS_STATE", sp::StateEnemyOnIt);
-            return true;
-        }
+        m_PositionPlaced = true;
+        return true;
     }
 
-    // (2026-12-09, unification phase 4c) the spot itself is the party's spacing service (squad_spacing.h ChosenSpot): the arc
-    // behind the enemy, the TA partner spot and With you count every companion of the party, bots too, so a mate and a bot
-    // with the same choice stand on different spots. With squad mates alone the spots are the ones they were.
-    const auto chosen = squad::spacing::ChosenSpot(PMaster, POwner, PTarget, melee, radius);
-    POwner->SetLocalVar("SQUAD_POS_STATE", static_cast<uint32>(chosen.state));
+    const auto& chosen = placed.chosen;
     if (!chosen.spot.has_value())
     {
-        return false; // (its usual place: the enemy is on it, it fights another enemy, or the tank would be out of a heal's reach)
+        if (chosen.state == sp::StateDetour)
+        {
+            m_PositionPlaced = false;
+        }
+
+        return false; // (its usual place: the enemy is on it, it fights another enemy, the tank would be out of a heal's reach, a detour)
     }
 
     m_PositionPlaced = true;
-    if (chosen.state != sp::StateWithYou)
-    {
-        POwner->SetLocalVar("SQUAD_POS_ARC", chosen.arc);
-    }
-
-    const auto nowSec = static_cast<uint32>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick.time_since_epoch()).count());
-
-    // (2026-12-09, unification phase 4c, soak U: a mate ran a 40 yalm loop to its arc spot and back) a spot reached only by a long
-    // way round (the far side of a ledge or a wall) is not taken: the usual place for DetourHoldSec, then the spot is tried again
-    constexpr float  DetourRatio   = 3.0f;
-    constexpr uint32 DetourHoldSec = 6;
-    if (const uint32 detour = POwner->GetLocalVar("SQUAD_POS_DETOUR"); detour != 0 && nowSec - detour < DetourHoldSec)
-    {
-        m_PositionPlaced = false;
-        return false;
-    }
 
     const uint32 last  = POwner->GetLocalVar("SQUAD_POS_AT");
     const float  since = [&]
@@ -1523,7 +1404,7 @@ auto CTrustController::PositionTick(CCharEntity* PMaster, CBattleEntity* PTarget
         {
             POwner->PAI->PathFind->StepToOnMesh(goal, true);
         }
-        else if (!POwner->PAI->PathFind->IsPathDirect(DetourRatio))
+        else if (!POwner->PAI->PathFind->IsPathDirect(squad::spacing::DetourRatio))
         {
             POwner->PAI->PathFind->Clear();
             POwner->SetLocalVar("SQUAD_POS_DETOUR", nowSec);

@@ -19,20 +19,19 @@
 ===========================================================================
 */
 
-#include "gambits_stepin.h"
 #pragma once
 
 #include "common/cbasetypes.h"
 #include "common/timer.h"
 #include "common/types/position.h"
 
+#include <chrono>
+
 class CBattleEntity;
 class CCharEntity;
 
 namespace squad::engage
 {
-
-using namespace std::chrono_literals;
 
 // XI: Forever Offline (2026-12-09, unification phase 4b) when a member of the player's party joins a fight, and which monster:
 // one decision for a squad mate (CTrustController) and a bot (bots.lua, through the Squad* bindings in squad.cpp), so the two
@@ -41,14 +40,24 @@ using namespace std::chrono_literals;
 constexpr float  OrderLeash      = 60.0f; // !squad attack: the order ends when its monster is farther than this from the player
 constexpr uint32 OrderStaleSec   = 15;    // ...or nobody looked at it for this long (each look renews SQUAD_ATTACK_SEEN)
 constexpr float  CampFightMost   = 20.0f; // the camp's fight radius: the default and the most (!squad camp fight 5-20)
-constexpr auto   SwingWindow     = 1s;    // !squad engage normal: the player's melee swing counts this long for a squad mate
+constexpr auto   SwingWindow     = std::chrono::seconds(1); // !squad engage normal: the player's melee swing counts this long for a squad mate
 
 // FFXI Offline squad (2026-11-22, Hasuko: "I'm a WHM. I shouldn't have to pull my weapon"): !squad attack sends the party at the
 // player's target without the player engaging. squad.lua writes the monster's targid, the zone and the time into the player's
 // local vars SQUAD_ATTACK_TARGET / _ZONE / _SEEN. This returns that monster while the order stands (and renews _SEEN), and
 // drops the order when the monster is dead, gone or charmed, the player is dead or in another zone, the monster is farther than
 // OrderLeash from the player, or nobody looked at the order for OrderStaleSec.
-auto OrderedTarget(CCharEntity* PMaster) -> CBattleEntity*;
+// The local vars of an attack order on the player: !squad attack's (SquadOrder, squad mates and bots follow it), or the party chat
+// "attack" to the bots (BotOrder, bots.lua xi.bots.partyOrder: bots only, so a chat line never sends the squad mates in).
+struct OrderVars
+{
+    const char* target;
+    const char* zone;
+    const char* seen;
+};
+constexpr OrderVars SquadOrder{ "SQUAD_ATTACK_TARGET", "SQUAD_ATTACK_ZONE", "SQUAD_ATTACK_SEEN" };
+constexpr OrderVars BotOrder{ "BOTS_ATTACK_TARGET", "BOTS_ATTACK_ZONE", "BOTS_ATTACK_SEEN" };
+auto OrderedTarget(CCharEntity* PMaster, const OrderVars& vars = SquadOrder) -> CBattleEntity*;
 
 // (2026-11-30, the owner: "fight on without me") with the player's char var SQUAD_FIGHT_ON (!squad fighton), a member outside a
 // camp keeps fighting when the player sheathes and joins a monster fighting the party (PartyFoes) within

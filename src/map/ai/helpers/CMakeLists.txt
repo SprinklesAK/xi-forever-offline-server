@@ -19,6 +19,8 @@ target_sources(xi_map_battle PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/squad_engage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/squad_spacing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/squad_spacing.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/squad_threat.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/squad_threat.h
     ${CMAKE_CURRENT_SOURCE_DIR}/targetfind.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/targetfind.h
     ${CMAKE_CURRENT_SOURCE_DIR}/trust_enmity_target.h

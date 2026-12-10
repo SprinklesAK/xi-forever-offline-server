@@ -39,6 +39,7 @@
 #include "status_effect_container.h"
 
 #include "data/enums/target_type.h"
+#include <array>
 #include <optional>
 #include <set>
 #include <utility>
@@ -137,7 +138,7 @@ enum class G_CONDITION : uint16
     // PARTY_COUNT filter: a status effect id the member has (0 = every member, 0xFFFE = asleep: Sleep, Sleep II or Lullaby).
     //   Counted: living party members (you, the party, the mates) in this zone within PartyCountReach of the mate, the mate included.
     // ENEMY_COUNT filter: HP% the monster must be above (low 8 bits, 0 = any) | radius in yalms (bits 8-15, 0 = 10) around the
-    //   mate's battle target. Counted: the monsters fighting the party (squad_threat.h, CTrustController::PartyFoes), the target
+    //   mate's battle target. Counted: the monsters fighting the party (squad_threat.h PartyFoes), the target
     //   included; monsters that are only standing nearby are not. 0 with no enemy.
     PARTY_COUNT        = 45,
     ENEMY_COUNT        = 46,
@@ -476,6 +477,10 @@ public:
     // XI: Forever Offline (2026-12-09, unification phase 4) a party chat request this member answers holds its own rules
     // (SQUAD_REQ_HOLD, for squad mates and bots alike): the engine pass starts nothing, a waiting area spell is not cast
     auto RequestHold() const -> bool;
+    // XI: Forever Offline (2026-12-09 review) this member would cast a higher tier than spellId of that area buff family (Protectra,
+    // Shellra) now: its engine runs, no party request holds it, and one of its rules casts that family (the best tier it has, or a
+    // named tier above spellId that it knows). Another member's HigherAreaBuffElsewhere waits only for such a member.
+    auto CastsAreaBuffAbove(uint16 family, SpellID spellId) const -> bool;
     // XI: Forever Offline (2026-12-03): the player has not stood still long enough: "Out of combat" rules wait (set by the controller
     // from MasterStill where the wait applies)
     bool MasterMoving = false;
@@ -554,8 +559,13 @@ private:
     auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
-    // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
+    // XI: Forever Offline (2026-12-03): another member of the party, alive and near, would cast a higher Protectra / Shellra than
+    // spellId (CastsAreaBuffAbove); never for longer than AreaBuffWaitMost in a row
     auto HigherAreaBuffElsewhere(SpellID spellId) const -> bool;
+    // (2026-12-09 review) how long this member has left its Protectra / Shellra to a higher tier (index 0 Protectra, 1 Shellra): the
+    // start of the wait and the last time it was asked for (a gap longer than AreaBuffWaitGap starts the wait again)
+    mutable std::array<timer::time_point, 2> m_AreaBuffWaitSince{};
+    mutable std::array<timer::time_point, 2> m_AreaBuffWaitSeen{};
     // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)
     auto InCampOrRoaming(const CBattleEntity* PEntity) const -> bool;
     auto PartyHasTank() -> bool;
@@ -581,9 +591,9 @@ private:
     auto ReactionPassDue(bool busy) -> bool;
 
     CBattleEntity*                POwner;
-    std::unique_ptr<IGambitsHost> m_Host;
+    std::unique_ptr<IGambitsHost> m_Host; // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions
     position_t                    m_MasterStillPos{};   // (MasterStill) where the player last stood
-    timer::time_point             m_MasterStillSince{}; // ...and since when // XI: Forever Offline (unified gambits): who the owner answers to, its spells, its actions
+    timer::time_point             m_MasterStillSince{}; // ...and since when
     timer::time_point             m_lastAction;
     std::vector<Gambit_t> gambits;
     uintptr_t             m_reactionKey{ 0 }; // (the enemy action an early pass was already run for)

@@ -50,6 +50,8 @@ auto PartyRoot(CBattleEntity* PBody) -> CCharEntity*;
 auto IsCompanion(const CBattleEntity* PBody) -> bool;
 
 // The companions of PBody's party in party order, PBody among them, alive or not, in the party root's zone.
+// (2026-12-09 review) built anew at each call: one walk of a party of at most 18 members. A member's tick asks it at most twice
+// (its spot, then the declump), so it is not passed down the call chain.
 auto Companions(CBattleEntity* PBody) -> std::vector<CBattleEntity*>;
 
 // PBody's place among Companions(PBody), and how many there are (0 / 0 when it is not one of them)
@@ -89,5 +91,22 @@ struct Chosen
     float                     slack = 0;  // how far from the spot before it moves
 };
 auto ChosenSpot(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTarget, bool melee, float radius) -> Chosen;
+
+// A spot reached only by a long way round (a path longer than DetourRatio x the straight line: the far side of a ledge or a wall)
+// is not taken: the member's controller writes the time into its local var SQUAD_POS_DETOUR (seconds), and the member keeps its
+// usual place for DetourHoldSec before the spot is tried again.
+constexpr float  DetourRatio   = 3.0f;
+constexpr uint32 DetourHoldSec = 6;
+
+// (2026-12-09 review) the whole chosen position step of one fight tick, the same for a squad mate (CTrustController::PositionTick)
+// and a bot (the SquadPositionSpot binding): no choice (SQUAD_POSITION Normal) is StateNone; the enemy on a Behind / TA partner
+// member keeps it where it fights (hold); else ChosenSpot, unless a detour hold runs (StateDetour, no spot). Writes the member's
+// SQUAD_POS_STATE (and SQUAD_POS_ARC with an arc spot) for !squad position, after every check. nowSec: os.time() seconds.
+struct Placement
+{
+    Chosen chosen;
+    bool   hold = false; // the enemy is on it: it stands where it is (no spot, no usual distance keeping)
+};
+auto PlaceChosen(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTarget, bool melee, float radius, uint32 nowSec) -> Placement;
 
 } // namespace squad::spacing

@@ -138,8 +138,10 @@ local function speaker(id, name)
         return 0
     end
 
-    e.timer = function(_, ms, fn)
-        timers[#timers + 1] = fn
+    e.timer = function(self, ms, fn)
+        timers[#timers + 1] = function()
+            fn(self)
+        end
     end
 
     return e
@@ -161,26 +163,65 @@ withBot.getParty = function()
 end
 
 local said = 0
-R.replyUnlessBot(alone, 'cure 4', function()
+R.replyUnlessBot(alone, 'cure 4', nil, function()
     said = said + 1
 end)
+
 check(said == 1 and #timers == 0, 'no bot in the party: the mate answers at once, as before')
 
 said = 0
-R.replyUnlessBot(withBot, 'cure 4', function()
+R.replyUnlessBot(withBot, 'cure 4', nil, function()
     said = said + 1
 end)
+
 check(said == 0 and #timers == 1, 'a bot in the party: the answer waits for the bots')
 timers[1]()
 check(said == 1, 'no bot took the line: the mate answers')
 
 said, timers = 0, {}
-R.replyUnlessBot(withBot, 'haste', function()
+R.replyUnlessBot(withBot, 'haste', nil, function()
     said = said + 1
 end)
+
 R.botTook(withBot, 'haste')
 timers[1]()
 check(said == 0, 'a bot took the line: the mate stays quiet (one voice)')
+
+-- (2026-12-09 review) two lines within the wait: a bot took the first, the second is somebody else's. Each line is kept on its own
+said, timers = 0, {}
+R.replyUnlessBot(withBot, 'refresh', nil, function()
+    said = said + 1
+end)
+
+R.botTook(withBot, 'refresh')
+R.botTook(withBot, 'regen')
+timers[1]()
+check(said == 0, 'a bot took "refresh", then another line: the mate still stays quiet for "refresh"')
+check(R.botTookLine(withBot, 'refresh') and R.botTookLine(withBot, 'regen') and not R.botTookLine(withBot, 'blink'),
+    'every line a bot took is kept, not only the last one')
+
+-- (2026-12-09 review) the speaker is looked up again by id when the answer comes: one dismissed meanwhile says nothing
+local sunie = speaker(7, 'Ayame')
+local party = { withBot, bot, sunie }
+withBot.getPartyWithTrusts = function()
+    return party
+end
+
+local voice = nil
+said, timers = 0, {}
+R.replyUnlessBot(withBot, 'stoneskin', sunie, function(p, v)
+    said, voice = said + 1, v
+end)
+
+timers[1]()
+check(said == 1 and voice == sunie, 'the speaker still here answers (found again by id)')
+said, timers, party = 0, {}, { withBot, bot }
+R.replyUnlessBot(withBot, 'aquaveil', sunie, function()
+    said = said + 1
+end)
+
+timers[1]()
+check(said == 0, 'a speaker dismissed during the wait says nothing (no stale handle)')
 
 -- squad_logic.lua: an ability a mate uses marks the line
 xi.job = { SMN = 15 }
