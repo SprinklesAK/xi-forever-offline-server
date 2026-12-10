@@ -37,10 +37,43 @@ struct Candidate
     int32_t  kind;     // 1 = elemental magic, 0 = Ninjutsu
     uint16_t spellId;  // a higher id = a higher tier within a family
     int64_t  castMs;   // the estimated cast time
+    // (2026-12-10, Discord Drekster "Exclude Banish from the list of spells BLM uses") a real nuke (elemental magic or Ninjutsu);
+    // false for Banish, Holy and Drain, which are only used when no nuke of the window fits (before, a lower light resistance
+    // made a BLM/WHM burst Fusion with Banish)
+    bool nuke = true;
 };
+
+// (2026-12-10, Discord FalconX51 / the owner) which spells come first in a burst: for a main White Mage, its own Banish and
+// Holy (a WHM/BLM bursts a light chain with Banish, not its sub's Fire); for a main Ninja, its own elemental Ninjutsu (a
+// NIN/BLM bursts with Katon, not its sub's Fire, whatever the resistance); for everyone else the real nukes. Drain is never
+// first. The result goes into Candidate::nuke ("this one first").
+enum class BurstMain
+{
+    Other,
+    WhiteMage,
+    Ninja,
+};
+
+constexpr auto FirstInBurst(BurstMain main, bool divine, bool drain, bool ninjutsu) -> bool
+{
+    switch (main)
+    {
+        case BurstMain::WhiteMage:
+            return divine;
+        case BurstMain::Ninja:
+            return ninjutsu;
+        default:
+            return !divine && !drain;
+    }
+}
 
 constexpr auto Better(const Candidate& c, const Candidate& best) -> bool
 {
+    if (c.nuke != best.nuke)
+    {
+        return c.nuke;
+    }
+
     if (c.resist != best.resist)
     {
         return c.resist < best.resist;

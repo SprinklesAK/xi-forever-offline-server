@@ -40,6 +40,12 @@ enum Mode : int32_t
     // player, not by the enemy (Fafnir's breath, a spike field): each on its own spot WithYouRadius from the player. A melee
     // mate then only swings at an enemy within its reach from there. Not part of the arc behind the enemy.
     WithYou   = 3,
+    // (2026-12-10, Discord Frost "Position: Behind Tank") Behind the tank: the mate stands on the line from the enemy through
+    // the one it attacks (the tank), on the far side of the tank, at least its usual distance from the enemy
+    // (BehindTankSpot). When it takes the hate (a magic burst), the enemy turns only a little and the tank's flanks stay
+    // where they were. A melee mate stands at its swing's distance on the tank's side. No tank (the enemy is on this
+    // mate, or on nobody): its usual place.
+    BehindTank = 4,
 };
 
 inline constexpr float WithYouRadius = 2.5f;
@@ -50,6 +56,34 @@ struct WithYouPoint
     float x{};
     float z{};
 };
+
+// a Behind the tank mate stands at least this far beyond the tank (yalms), and several fan out by FanStep (at most FanMax)
+inline constexpr float TankGap = 1.5f;
+inline constexpr float FanStep = 0.21f; // about 12 degrees
+inline constexpr float FanMax  = 0.63f; // about 36 degrees
+
+// The spot of the index-th Behind the tank mate (0-based, the master's order): on the line enemy -> tank, `radius` from the
+// enemy (a caster's usual distance), but never closer than the tank plus TankGap unless `melee` (a melee mate stands at its
+// swing's distance, on the tank's side). The fan: 0, +12, -12, +24, -24, +36, -36 degrees around the line.
+// nullopt when the tank stands (nearly) on the enemy: no line to stand on.
+inline auto BehindTankSpot(float enemyX, float enemyZ, float tankX, float tankZ, float radius, bool melee, int index) -> std::optional<WithYouPoint>
+{
+    const float dx = tankX - enemyX;
+    const float dz = tankZ - enemyZ;
+    const float d  = std::sqrt(dx * dx + dz * dz);
+    if (d < 0.1f)
+    {
+        return std::nullopt;
+    }
+
+    const int   ring   = (std::max(index, 0) + 1) / 2;
+    const float side   = (index % 2 == 1) ? 1.0f : -1.0f;
+    const float offset = index <= 0 ? 0.0f : side * std::min(FanStep * static_cast<float>(ring), FanMax);
+    const float angle  = std::atan2(dz, dx) + offset;
+    const float r      = melee ? radius : std::max(radius, d + TankGap);
+    return WithYouPoint{ enemyX + r * std::cos(angle), enemyZ + r * std::sin(angle) };
+}
+
 
 // the spot of the index-th With you mate (0-based, the master's order) around the player standing at (masterX, masterZ) and
 // facing masterFacing (radians): behind the player first (away from the enemy in front of him), then out to the sides
@@ -289,15 +323,17 @@ inline auto Place(const Range& peers, bool partnerSpotExists) -> Placement
 // What a mate with a chosen position is doing, for "!squad position <slot>" (local var SQUAD_POS_STATE).
 enum State : int32_t
 {
-    StateNone       = 0, // not in a fight (or Normal)
-    StateArc        = 1, // in the arc behind the enemy (SQUAD_POS_ARC = its index + 1)
-    StatePartner    = 2, // on the TA partner spot
-    StateEnemyOnIt  = 3, // its usual place: the enemy is attacking it
-    StateOtherFoe   = 4, // its usual place: it is not fighting the enemy its master's party fights here
-    StateTankTooFar = 5, // its usual place: from the spot behind, the tank would be out of a heal's reach
-    StateThief      = 6, // the thief logic places it for Sneak / Trick Attack right now
-    StateWithYou    = 7, // (2026-12-03) on its spot next to the player (With you)
-    StateDetour     = 8, // (2026-12-09) its usual place for a moment: its spot is reached only by a long way round
+    StateNone       = 0,  // not in a fight (or Normal)
+    StateArc        = 1,  // in the arc behind the enemy (SQUAD_POS_ARC = its index + 1)
+    StatePartner    = 2,  // on the TA partner spot
+    StateEnemyOnIt  = 3,  // its usual place: the enemy is attacking it
+    StateOtherFoe   = 4,  // its usual place: it is not fighting the enemy its master's party fights here
+    StateTankTooFar = 5,  // its usual place: from the spot behind, the tank would be out of a heal's reach
+    StateThief      = 6,  // the thief logic places it for Sneak / Trick Attack right now
+    StateWithYou    = 7,  // (2026-12-03) on its spot next to the player (With you)
+    StateBehindTank = 8,  // (2026-12-10) on its spot behind the tank
+    StateNoTank     = 9,  // (2026-12-10) its usual place: Behind the tank, but the enemy attacks nobody else in reach
+    StateDetour     = 10, // (2026-12-09) its usual place for a moment: its spot is reached only by a long way round
 };
 
 // (2026-12-04, Discord Jaymz: "a Behind mate with hate runs back and forth") while the enemy attacks a mate with a chosen
@@ -306,7 +342,26 @@ enum State : int32_t
 // mode: SQUAD_POSITION; enemyOnIt: the enemy's target is this mate; distance: to the enemy; reach: how close it must be.
 constexpr auto HoldsWhileHated(const int32_t mode, const bool enemyOnIt, const float distance, const float reach) -> bool
 {
-    return enemyOnIt && (mode == Behind || mode == TaPartner) && distance <= reach;
+    return enemyOnIt && (mode == Behind || mode == TaPartner || mode == BehindTank) && distance <= reach;
 }
+
+// (2026-12-10, Discord Jaymz: "mate is set to not be in melee and they draw agro they run away from the mob") a mate that
+// keeps a distance stands still while a monster attacks it, but went back out to its distance one second after the monster
+// looked at anyone else - straight away from it, the full 15-20 yalms. With hate going back and forth between the tank and
+// a healer that was a mate running from the monster on every flip. Now it keeps its place until nothing has attacked it for
+// HoldAfterHateMs. It still walks IN when the monster is beyond its distance (it must reach it to cast).
+// wasAttacked: a monster had it as its target at some point; sinceMs: how long ago; distance: to the enemy; amount: the
+// distance it keeps; tolerance: how far that may drift.
+inline constexpr int64_t HoldAfterHateMs = 6000;
+constexpr auto HoldsAfterHate(const bool wasAttacked, const int64_t sinceMs, const float distance, const float amount, const float tolerance) -> bool
+{
+    return wasAttacked && sinceMs >= 0 && sinceMs < HoldAfterHateMs && distance <= amount + tolerance;
+}
+static_assert(HoldsAfterHate(true, 1000, 3.0f, 20.0f, 4.0f), "one second after the hate moved, the monster next to it: it stays");
+static_assert(HoldsAfterHate(true, 5999, 3.0f, 20.0f, 4.0f), "still within the six seconds");
+static_assert(!HoldsAfterHate(true, 6000, 3.0f, 20.0f, 4.0f), "six quiet seconds: it goes back out");
+static_assert(!HoldsAfterHate(false, 0, 3.0f, 20.0f, 4.0f), "never attacked: as before");
+static_assert(!HoldsAfterHate(true, 1000, 25.0f, 20.0f, 4.0f), "the monster is beyond its distance: it walks in");
+static_assert(HoldsAfterHate(true, 1000, 24.0f, 20.0f, 4.0f), "within the tolerance: it stays");
 
 } // namespace squad::position

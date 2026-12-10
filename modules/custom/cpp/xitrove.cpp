@@ -826,12 +826,16 @@ struct FenceIssue
 // does a warehouse restored on its own. Deleted characters drop out, and so does a row whose character id now belongs
 // to a newer character (another chars.timecreated). A character away on a co-op visit keeps its row and its frozen
 // char vars, so it still matches.
+// (2026-12-09, Discord: "Your trove is closed" after a character was deleted) "Deleted" includes a character that is
+// still in chars with accid 0: the launcher's delete (launcher_charcards.delete_character, the co-op guest removal)
+// keeps the row, renamed, and deletes its char vars, '[WH]gen' with them, so it matched the join and locked the whole
+// account. It can never log in again; the launcher's preflight (launcher_trove.fence_issues) leaves it out the same way.
 auto checkFence(uint32 accid) -> std::optional<FenceIssue>
 {
     const auto known = db::preparedStmt("SELECT wc.charid AS charid, wc.gen AS gen, cv.value AS value, "
                                         "(cv.charid IS NULL) AS novar "
                                         "FROM warehouse_char wc "
-                                        "JOIN chars c ON c.charid = wc.charid AND c.timecreated <=> wc.char_created "
+                                        "JOIN chars c ON c.charid = wc.charid AND c.timecreated <=> wc.char_created AND c.accid <> 0 "
                                         "LEFT JOIN char_vars cv ON cv.charid = wc.charid AND cv.varname = '[WH]gen' "
                                         "WHERE wc.accid = ?",
                                         accid);

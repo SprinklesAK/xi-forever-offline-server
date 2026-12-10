@@ -560,7 +560,8 @@ local function read(path)
     f:close()
     return text
 end
-check(not read('/modules/custom/lua/gambits_member.lua'):find('squad_ws', 1, true), 'gambits_member.lua: no squad_ws.lua')
+-- (2026-12-10, #77) the old squad_ws module (skillchain roles, WS settings) only; squad_ws_pref (the preferred list) is allowed
+check(not read('/modules/custom/lua/gambits_member.lua'):find("'modules/custom/lua/squad_ws'", 1, true), 'gambits_member.lua: no squad_ws.lua')
 check(not read('/modules/custom/lua/bots_party.lua'):find('xi.squad.skillchainRoles', 1, true), 'bots_party.lua: no skillchain roles call')
 check(not read('/modules/custom/lua/squad.lua'):find('local function skillchainRoles', 1, true), 'squad.lua: no skillchain roles')
 check(not read('/modules/custom/lua/bots_pets.lua'):find('function Pets.command', 1, true), 'bots_pets.lua: no Pets.command copy')

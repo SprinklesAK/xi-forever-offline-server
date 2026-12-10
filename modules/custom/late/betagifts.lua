@@ -54,9 +54,12 @@ local TOLD_WEAPONS = '[FWeapons2]SquadTold' -- the one-time line about the Forev
 -- (23033) in the delivery box at its next log in (marker [FPole]Given), new ones too; !betagifts gives it back if it is
 -- missing. The FOXI Polo log in gift is off ([FPolo]Eligible is no longer read); the polo is shelved (2026-11-29 night).
 -- ok = a char var the character must have at 1 (nil: every character).
+-- (2026-12-09, Hurami: "send everyone a Shell Scepter ... from Hurami") one Shell Scepter (17031, the level 1 club every
+-- job can wear) in every character's delivery box at its next log in, sent by Hurami; new characters too.
 local ONCE =
 {
-    { id = 23033, name = 'ForeverPole', given = '[FPole]Given' },
+    { id = 23033, name = 'ForeverPole', given = '[FPole]Given', note = 'Use it for free fishing image support.' },
+    { id = 17031, name = 'Shell Scepter', given = '[SScepter]Given', sender = 'Hurami' },
 }
 
 local function say(player, text)
@@ -86,12 +89,12 @@ local function giveOnce(player)
         if (gift.ok == nil or player:getCharVar(gift.ok) == 1) and player:getCharVar(gift.given) == 0 and exists(gift.id) then
             player:setCharVar(gift.given, 1)        -- marked first, so a send never repeats
             if not player:hasItem(gift.id) then
-                local code = tonumber(SendItemToDeliveryBox(player:getName(), gift.id, 1, 'Forever Offline'))
+                local code = tonumber(SendItemToDeliveryBox(player:getName(), gift.id, 1, gift.sender or 'Forever Offline'))
                 if code ~= nil and code >= 2 then   -- a clear failure: tried again at the next log in
                     player:setCharVar(gift.given, 0)
                     print(string.format('[betagifts] %s delivery for %s failed (code %d)', gift.name, player:getName(), code))
                 else
-                    table.insert(sent, gift.name)
+                    table.insert(sent, gift)
                 end
             end
         end
@@ -101,9 +104,13 @@ local function giveOnce(player)
 end
 
 local function tellSent(player, sent)
-    if #sent > 0 then
-        say(player, 'A gift from the XI: Forever Offline team is in your delivery box: ' .. table.concat(sent, ', ') ..
-            '! (Use it for free fishing image support.)')
+    for _, gift in ipairs(sent) do
+        if gift.sender then
+            say(player, string.format('A gift from %s is in your delivery box: %s!', gift.sender, gift.name))
+        else
+            say(player, 'A gift from the XI: Forever Offline team is in your delivery box: ' .. gift.name .. '!' ..
+                (gift.note and (' (' .. gift.note .. ')') or ''))
+        end
     end
 end
 
@@ -181,8 +188,8 @@ command.onTrigger = function(player)
     end
 
     local justSent = {}
-    for _, name in ipairs(sent) do
-        justSent[name] = true
+    for _, gift in ipairs(sent) do
+        justSent[gift.name] = true
     end
 
     local missing = {}

@@ -417,6 +417,15 @@ entity.onTrigger = function(player, npc)
         -- if player is waiting for an upgraded af or relic
         if afUpgrade > 0 then
             arg3 = afUpgrade
+            -- (2026-12-09, Phenomffxi) armor handed in before "Shorter AF and relic armor +1 wait" was switched on still
+            -- waited for the conquest tally saved then: with the switch on, the wait is at most until the next midnight
+            if
+                (xi.settings.main.AF_UPGRADE_MIDNIGHT or 0) == 1 and
+                player:getCharVar('AFupgradeDay') > getVanaMidnight()
+            then
+                player:setCharVar('AFupgradeDay', getVanaMidnight())
+            end
+
             if player:getCharVar('AFupgradeDay') > GetSystemTime() then
                 arg4 = afUpgrade
             end

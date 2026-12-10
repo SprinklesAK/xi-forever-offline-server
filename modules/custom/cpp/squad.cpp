@@ -94,6 +94,7 @@
 #include "map/mobskill.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <set>
 #include <sstream>
@@ -718,6 +719,113 @@ void limitWeaponSkills(CTrustEntity* PTrust, const uint16 onlyWs)
     ShowInfo("[SQUAD] %s: weapon skills like a player's (skill type %u, ranged %u): %s", PTrust->getName(), static_cast<unsigned>(weaponType), static_cast<unsigned>(rangedType), kept.empty() ? "none yet" : kept.c_str());
 }
 
+// (2026-12-09, Discord blitz: Weapon Skill Priority List) SquadPreferWeaponSkills(mate, { id, id, ... }) -> used
+// The called squad mate's weapon skills are built again for the weapon it holds now (as a call does), then cut down to the
+// listed ones it can use, the MOST preferred LAST: the engine's pick among equal skillchains takes the later one
+// (TryRuleWeaponSkill: >=) and its opening pick is the last of the list, so both fall on the highest listed one.
+// Returns how many of the listed ones it can use; 0 = none (or an empty list): the mate keeps all its weapon skills.
+// The editor's list of usable weapon skills (GetSquadWeaponSkillIds) stays the full one.
+auto squadPreferWeaponSkills(CLuaBaseEntity* mate, const sol::table& ids) -> int32
+{
+    // (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") a character the gambit engine runs
+    // (you with !gambits on, a bot): its list is kept on the character as SQUAD_WSP_1..6 (the most preferred first) and
+    // SQUAD_WSP_REV is counted up, which makes gambit_char_controller.cpp build its weapon skills again and narrow them
+    // (RefreshWeaponSkills). Returns how many of the listed ones it can use with the weapons it holds now.
+    if (auto* PChar = mate != nullptr ? dynamic_cast<CCharEntity*>(mate->GetBaseEntity()) : nullptr; PChar != nullptr)
+    {
+        static constexpr std::array<const char*, 6> kPlaces = { "SQUAD_WSP_1", "SQUAD_WSP_2", "SQUAD_WSP_3", "SQUAD_WSP_4", "SQUAD_WSP_5", "SQUAD_WSP_6" };
+        int32       usableCount = 0;
+        std::size_t place       = 0;
+        for (std::size_t i = 1; i <= ids.size() && place < kPlaces.size(); ++i)
+        {
+            const int id = ids.get_or(i, 0);
+            if (id <= 0 || id > 0xFFFF)
+            {
+                continue;
+            }
+
+            PChar->SetLocalVar(kPlaces[place++], static_cast<uint32>(id));
+            if (battleutils::GetWeaponSkill(static_cast<uint16>(id)) != nullptr && charutils::hasWeaponSkill(PChar, static_cast<uint16>(id)) &&
+                charutils::canUseWeaponSkill(PChar, static_cast<uint16>(id)))
+            {
+                ++usableCount;
+            }
+        }
+
+        for (; place < kPlaces.size(); ++place)
+        {
+            PChar->SetLocalVar(kPlaces[place], 0);
+        }
+
+        PChar->SetLocalVar("SQUAD_WSP_REV", PChar->GetLocalVar("SQUAD_WSP_REV") + 1);
+        return usableCount;
+    }
+
+    auto* PTrust = mate != nullptr ? dynamic_cast<CTrustEntity*>(mate->GetBaseEntity()) : nullptr;
+    if (PTrust == nullptr || PTrust->GetLocalVar("SQUAD_ID") == 0 || PTrust->PAI == nullptr)
+    {
+        return 0;
+    }
+
+    auto* controller = dynamic_cast<CTrustController*>(PTrust->PAI->GetController());
+    if (controller == nullptr || controller->m_GambitsContainer == nullptr)
+    {
+        return 0;
+    }
+
+    limitWeaponSkills(PTrust, 0);
+
+    std::vector<uint16> wanted;
+    for (std::size_t i = 1; i <= ids.size() && wanted.size() < 16; ++i)
+    {
+        const int id = ids.get_or(i, 0);
+        if (id > 0 && id <= 0xFFFF && std::find(wanted.begin(), wanted.end(), static_cast<uint16>(id)) == wanted.end())
+        {
+            wanted.push_back(static_cast<uint16>(id));
+        }
+    }
+
+    // (the editor lists every weapon skill of the weapon it holds; limitWeaponSkills above may have cut a Ranger's list
+    //  to its ranged ones, so the listed ones are looked up among everything it can use)
+    const auto& usable = squadWeaponSkills[PTrust->id];
+    auto&       skills = controller->m_GambitsContainer->tp_skills;
+    std::vector<gambits::TrustSkill_t> listed;
+    std::string                        kept;
+    for (auto it = wanted.rbegin(); it != wanted.rend(); ++it)
+    {
+        const uint16 id = *it;
+        auto*        ws = battleutils::GetWeaponSkill(id);
+        if (ws == nullptr || std::find(usable.begin(), usable.end(), id) == usable.end())
+        {
+            continue;
+        }
+
+        gambits::TrustSkill_t skill;
+        skill.skill_type    = gambits::G_REACTION::WS;
+        skill.skill_id      = id;
+        skill.primary       = ws->getPrimarySkillchain();
+        skill.secondary     = ws->getSecondarySkillchain();
+        skill.tertiary      = ws->getTertiarySkillchain();
+        skill.valid_targets = battleutils::isValidSelfTargetWeaponskill(id) ? xi::TargetType::Self : xi::TargetType::Enemy;
+        listed.push_back(skill);
+        kept = ws->getName() + (kept.empty() ? "" : ", ") + kept;
+    }
+
+    if (listed.empty())
+    {
+        if (!wanted.empty())
+        {
+            ShowInfo("[SQUAD] %s: none of its %u preferred weapon skills is usable now: it chooses among all", PTrust->getName(), static_cast<unsigned>(wanted.size()));
+        }
+
+        return 0;
+    }
+
+    skills = listed;
+    ShowInfo("[SQUAD] %s: preferred weapon skills, in order: %s", PTrust->getName(), kept.c_str());
+    return static_cast<int32>(listed.size());
+}
+
 // GetSquadWeaponSkills(mate) -> names of the weapon skills this called mate can use, like "Raging_Axe" (for the menu)
 auto getSquadWeaponSkills(CLuaBaseEntity* mate) -> sol::table
 {
@@ -1069,8 +1177,12 @@ auto squadScrollSpell(const uint32 itemId) -> sol::object
         return sol::lua_nil;
     }
 
+    // (2026-12-09, Discord Jaymz "smn elementals unlearnable by squad") the spirit pacts (fire_spirit_pact ... dark_spirit_pact,
+    // items 4896-4903 = spells 288-295) are the Summoner's scrolls but have no "scroll" in their name, so a trade was not
+    // even recognised. They count too now; squad.lua squadLearnScroll answers for them.
     const CItem* PItem = xi::items::lookup(static_cast<uint16>(itemId));
-    if (PItem == nullptr || PItem->getName().find("scroll") == std::string::npos)
+    if (PItem == nullptr ||
+        (PItem->getName().find("scroll") == std::string::npos && PItem->getName().find("spirit_pact") == std::string::npos))
     {
         return sol::lua_nil;
     }
@@ -2476,7 +2588,7 @@ void squadEngageWaitReset(CLuaBaseEntity* member)
 // distance.
 
 // Lua: SquadPositionSpot(player, member, monster, melee, distance) -> { x, y, z, slack } where the member stands for its chosen
-// position (!squad position behind | ta | withyou) fighting this monster, or nil for its usual place (no choice, the monster is on
+// position (!squad position behind | ta | withyou | tank) fighting this monster, or nil for its usual place (no choice, the monster is on
 // it, it fights another monster, the tank would be out of a heal's reach). melee: it fights next to the monster, else at
 // `distance`. The member's SQUAD_POS_STATE / SQUAD_POS_ARC are kept as a squad mate's (said by !squad position <bot>).
 auto squadPositionSpot(CLuaBaseEntity* player, CLuaBaseEntity* member, CLuaBaseEntity* monster, const bool melee, const float dist) -> sol::object
@@ -2927,6 +3039,11 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadRefreshEarlyEngine", []() -> int32 { return 1; });
         // (2026-12-08) Sneak Attack + Trick Attack before one weapon skill, normal attacks paused meanwhile (gambits_sata.h MayStack)
         ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
+        // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
+        ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
+        // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
+        // rules quiet in towns (CGambitsContainer::InTown) and the position "Behind the tank" (squad_position.h BehindTank)
+        ::lua.set_function("SquadSuggest1210Engine", []() -> int32 { return 1; });
         // (2026-12-03) marker: this xi_map draws a Cipher look (SpawnSquadMate's cipher = model, trustutils.cpp);
         // squad_ciphers.lua keeps a chosen look for later on an older one
         ::lua.set_function("SquadCipherEngine", []() -> int32 { return 1; });
@@ -2938,6 +3055,9 @@ class SquadModule : public CPPModule
         ::lua.set_function("GetSquadExpNeeded", getSquadExpNeeded);
         ::lua.set_function("GetSquadWeaponSkills", getSquadWeaponSkills);
     ::lua.set_function("GetSquadWeaponSkillIds", getSquadWeaponSkillIds);     // Gambits weapon skill settings
+    ::lua.set_function("SquadPreferWeaponSkills", squadPreferWeaponSkills); // (2026-12-09) preferred weapon skills (squad_ws_pref.lua)
+    // (2026-12-10) marker: SquadPreferWeaponSkills also takes a character the engine runs (you, a bot); the editor's cap wspref2
+    ::lua.set_function("SquadPreferWeaponSkillsChar", []() -> int32 { return 1; });
     ::lua.set_function("SquadApplyWeaponSkills", squadApplyWeaponSkills);     // Gambits weapon skill settings (live apply)
     // (Gambits job expansion) this xi_map has MOD_LT, the magic burst timing, managed Sneak/Trick Attack, the weapon skill
     // hold and squad song recipients: the Lua side offers those only when this answers

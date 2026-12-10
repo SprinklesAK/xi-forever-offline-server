@@ -5,38 +5,32 @@
 -- pieces that lie in ITS OWN bag (XITrove's warehouse_squad_item). The pieces stay in the bag while they are worn; two
 -- equal rings need two in the bag. Unlocks ("given to the squad") and "Squad gets all gear" do not count at level 3.
 --
--- Storage (D22): the level-3 outfit is kept apart from the ordinary one, in character variables of the owner:
---   SQUAD_BEQ_<mate id>_<job * 100 + slot> = item id      (slot 0-15, and 255 = the starter mark, as in squad_equip)
---   SQUAD_BEQJ_<mate id>                   = which jobs have a level-3 outfit (bit job-1)
---   SQUAD_BSTART_<mate id>                 = 1 once the mate's starter gear was put into its bag (D21, once per mate)
--- One number after the mate id, so the co-op passport renumbers them like every other mate setting. squad_equip (the
--- outfit of levels 1 and 2) is never written at level 3 and applies again below it (D5b).
---
--- How: G.install() wraps the map server's GetSquad and SetSquadEquip. At level 3 GetSquad hands out the level-3 outfit
--- as mate.equip, and SetSquadEquip writes it - so every script that reads or changes a mate's gear works on the bag
--- outfit without knowing. The places that decide WHAT may be worn ask G (squad.lua: equip, gearlist, auto-equip,
+-- Storage (2026-12-09, B2): the outfit is the mate's ordinary one, squad_equip, at every level (GetSquad's mate.equip,
+-- written by SetSquadEquip). The places that decide WHAT may be worn ask G (squad.lua: equip, gearlist, auto-equip,
 -- lockstyle, trade, give, call; squad_wsset.lua; xitrove.lua refuses to take a worn piece out of a bag, D20).
+--   SQUAD_BSTART_<mate id> = 1 once the mate's starter gear was put into its bag (D21, once per mate)
 -- Augments: a bag keeps them, but a worn piece gives its plain item's stats (an outfit holds an item number).
--- A library: registers nothing; squad.lua requires it and calls G.install().
+-- A library: registers nothing; squad.lua requires it.
+--
+-- (2026-12-09, owner's play test: starter pieces could not be taken out of a bag, "worn", after they were taken off)
+-- Until B2 the level-3 outfit was meant to live apart, in the owner's char vars SQUAD_BEQ_<mate>_<job*100+slot> (D22),
+-- through a wrapper of the map server's GetSquad / SetSquadEquip installed while squad.lua loaded. But the map server
+-- loads the Lua modules before the C++ modules register those functions (map_engine.cpp: luautils::init, then
+-- moduleutils::OnInit), so the wrapper was never in place: every outfit was read and written in squad_equip, and only
+-- the starter gear (G.starter, which wrote the char vars itself) landed in SQUAD_BEQ_* - where the bag check read it,
+-- frozen. The outfit now has one home, the one every world already used; the SQUAD_BEQ_* vars are no longer read.
 -----------------------------------
 local G = {}
 
 local bags = require('modules/custom/lua/squad_bags')
 
-G.VAR       = 'SQUAD_BEQ_'
-G.JOBS_VAR  = 'SQUAD_BEQJ_'
 G.START_VAR = 'SQUAD_BSTART_'
 G.STARTER_MARK = 255
-G.MAX_JOB   = 30
 
 local SLOTS = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 255 }
 
 local function hasBit(mask, n)
     return math.floor((tonumber(mask) or 0) / 2 ^ n) % 2 == 1
-end
-
-function G.varName(mateId, job, slot)
-    return string.format('%s%d_%d', G.VAR, mateId, job * 100 + slot)
 end
 
 -- is this character's world at level 3 (bag gear)?
@@ -45,100 +39,39 @@ function G.on(owner)
 end
 
 -----------------------------------
--- the level-3 outfit (character variables)
+-- the outfit: squad_equip, as at every level (B2)
 -----------------------------------
 
--- every job's level-3 outfit of one mate: { [job] = { [slot] = itemId } }
+-- every job's outfit of one mate: { [job] = { [slot] = itemId } } (the starter mark is slot 255), {} when unknown
 function G.outfits(player, mateId)
-    local out  = {}
-    local mask = player:getCharVar(G.JOBS_VAR .. mateId)
-    if mask <= 0 then
-        return out
+    local getSquad = rawget(_G, 'GetSquad')
+    if type(getSquad) ~= 'function' or player == nil then
+        return {}
     end
 
-    for job = 1, G.MAX_JOB do
-        if hasBit(mask, job - 1) then
-            local worn = {}
-            for _, slot in ipairs(SLOTS) do
-                local id = player:getCharVar(G.varName(mateId, job, slot))
-                if id > 0 then
-                    worn[slot] = id
-                end
-            end
-
-            if next(worn) ~= nil then
-                out[job] = worn
-            end
+    for _, mate in ipairs(getSquad(player:getID()) or {}) do
+        if mate.id == mateId then
+            return mate.equip or {}
         end
     end
 
-    return out
+    return {}
 end
 
 function G.set(player, mateId, job, slot, itemId)
     itemId = tonumber(itemId) or 0
-    player:setCharVar(G.varName(mateId, job, slot), itemId > 0 and itemId or 0)
-    if itemId > 0 then
-        local mask = player:getCharVar(G.JOBS_VAR .. mateId)
-        if not hasBit(mask, job - 1) then
-            player:setCharVar(G.JOBS_VAR .. mateId, mask + 2 ^ (job - 1))
-        end
-    end
+    SetSquadEquip(mateId, job, slot, itemId > 0 and itemId or 0)
 end
 
------------------------------------
--- the map server's GetSquad / SetSquadEquip, wrapped (installed once; a reload of this file keeps the first originals)
------------------------------------
-local owners = {} -- mate id -> owner character id, learned from GetSquad
-
+-- (B2) nothing is wrapped any more. A map process that did wrap GetSquad / SetSquadEquip (a reload of this file by the
+-- engine's file watcher, after the C++ module had registered them) gets the map server's own functions back.
 function G.install()
     local keep = rawget(_G, 'SQUAD_BAG_GEAR_RAW')
-    if keep == nil then
-        if type(rawget(_G, 'GetSquad')) ~= 'function' or type(rawget(_G, 'SetSquadEquip')) ~= 'function' then
-            return false
-        end
-
-        keep = { GetSquad = rawget(_G, 'GetSquad'), SetSquadEquip = rawget(_G, 'SetSquadEquip') }
-        rawset(_G, 'SQUAD_BAG_GEAR_RAW', keep)
+    if type(keep) == 'table' and type(keep.GetSquad) == 'function' and type(keep.SetSquadEquip) == 'function' then
+        rawset(_G, 'GetSquad', keep.GetSquad)
+        rawset(_G, 'SetSquadEquip', keep.SetSquadEquip)
+        rawset(_G, 'SQUAD_BAG_GEAR_RAW', nil)
     end
-
-    rawset(_G, 'GetSquad', function(charId, ...)
-        local squad = keep.GetSquad(charId, ...) -- (mates only: mate gear from the bags)
-        if type(squad) ~= 'table' then
-            return squad
-        end
-
-        for _, mate in ipairs(squad) do
-            owners[mate.id] = charId
-        end
-
-        if bags.worldOn() then
-            local player = GetPlayerByID and GetPlayerByID(charId) or nil
-            for _, mate in ipairs(squad) do
-                -- (an owner who is not in this map process: nothing is known of its bag outfit, so nothing is worn)
-                mate.equip = player and G.outfits(player, mate.id) or {}
-            end
-        end
-
-        return squad
-    end)
-
-    rawset(_G, 'SetSquadEquip', function(mateId, job, slot, itemId, ...)
-        if not bags.worldOn() then
-            return keep.SetSquadEquip(mateId, job, slot, itemId, ...)
-        end
-
-        local charId = owners[mateId]
-        local player = charId and GetPlayerByID and GetPlayerByID(charId) or nil
-        if player == nil then
-            -- never into squad_equip at level 3 (D5b): that outfit belongs to levels 1 and 2
-            print(string.format('[squad_bag_gear] level 3: mate %s slot %s not saved (its owner is not known here)', tostring(mateId), tostring(slot)))
-            return false
-        end
-
-        G.set(player, mateId, job, slot, itemId)
-        return true
-    end)
 
     return true
 end
@@ -257,10 +190,10 @@ function G.fit(player, mate, outfit, looks)
     return kept, shown, dropped
 end
 
--- how many of itemId this mate wears now (its main job's level-3 outfit); a look counts as one when nothing else does.
--- xitrove.lua refuses to take pieces out of the bag below this number (D20).
+-- how many of itemId this mate wears now (its main job's outfit); a look counts as one when nothing else does.
+-- xitrove.lua refuses to take pieces out of the bag below this number (D20). `mate` is GetSquad's (its equip is read).
 function G.wornCount(player, mate, itemId, looks)
-    local n = G.countIn(G.outfits(player, mate.id)[mate.mjob], itemId, nil)
+    local n = G.countIn((mate.equip or {})[mate.mjob], itemId, nil)
     if n == 0 and type(looks) == 'table' then
         for _, id in pairs(looks) do
             if id == itemId then
@@ -276,22 +209,28 @@ end
 -- starter gear (D21): once per mate, as real items in its bag
 -----------------------------------
 -- gear = { [slot] = itemId } (squad.lua starterGearFor). Returns how many pieces went in.
+-- (B2) Worn through the mate's ordinary outfit (squad_equip), and only in a slot that is empty there: a piece it already
+-- wears stays. No starter mark in squad_equip: that mark is levels 1 and 2's (their free starter gear); SQUAD_BSTART_
+-- is level 3's "once per mate".
 function G.starter(player, mate, gear)
     if player:getCharVar(G.START_VAR .. mate.id) == 1 or not bags.ready() then
         return 0
     end
 
+    local worn = type(mate.equip) == 'table' and mate.equip[mate.mjob] or {}
     local n = 0
     for slot, itemId in pairs(gear or {}) do
         local ok = bags.add(player, mate.id, itemId, 1, 'starter')
         if ok then
-            G.set(player, mate.id, mate.mjob, slot, itemId)
+            if worn[slot] == nil then
+                G.set(player, mate.id, mate.mjob, slot, itemId)
+            end
+
             n = n + 1
         end
     end
 
     player:setCharVar(G.START_VAR .. mate.id, 1)
-    G.set(player, mate.id, mate.mjob, G.STARTER_MARK, 1)
     return n
 end
 

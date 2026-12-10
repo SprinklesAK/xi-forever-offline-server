@@ -56,7 +56,9 @@ M.bagMode = bagMode
 -- stats and length, scripts/items/<name>.lua). Kept on your character: SQUAD_FOODX_<n> = item id (n = 1..EXTRA_MAX),
 -- SQUAD_FOODD_<item id> = its length in seconds. A listed food traded the same way is unlocked without the gil.
 -----------------------------------
-M.EXTRA_MAX = 30
+-- (2026-12-10, Discord Jaymz "Squad food limit") 60 (was 30), and a food you gave can be forgotten (M.forget: !squad food
+-- forget <item>, the Food tab's Forget button) to make room for a better one
+M.EXTRA_MAX = 60
 
 local function pretty(name)
     return (tostring(name or '?'):gsub('_', ' '):gsub('(%a)([%w\']*)', function(a, b)
@@ -160,7 +162,7 @@ M.giveFood = function(player, owner, offer, food, say)
         end
 
         if free == nil then
-            player:printToPlayer(string.format('Your squad already knows %d foods of its own: that is all it can keep.', M.EXTRA_MAX), xi.msg.channel.SYSTEM_3)
+            player:printToPlayer(string.format('Your squad already knows %d foods of its own: that is all it can keep. Forget one first (!squad food forget <food>, or Forget in the Food tab).', M.EXTRA_MAX), xi.msg.channel.SYSTEM_3)
             return true
         end
     end
@@ -181,6 +183,47 @@ M.giveFood = function(player, owner, offer, food, say)
     player:printToPlayer(string.format('%s is unlocked for your squad: choose it with !squad food <slot>%s.', listed and listed.name or name,
         listed and '' or ' (under "Foods you gave")'), xi.msg.channel.SYSTEM_3)
     return true
+end
+
+-- (2026-12-10, Discord Jaymz) the food you gave that `what` names: its item id or its name ("Sole Sushi", "sole_sushi",
+-- case and spaces do not matter); nil when no food you gave is called that
+M.givenId = function(player, what)
+    local id = tonumber(what)
+    local key = string.lower((tostring(what or ''):gsub('[%s_]+', '')))
+    for _, meal in ipairs(M.extras(player)) do
+        if (id ~= nil and meal.id == id) or (id == nil and key ~= '' and string.lower((meal.name:gsub('[%s_]+', ''))) == key) then
+            return meal.id, meal.name
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-10) forgets a food you gave: its slot is free again. A mate told to eat it goes back to its own pick (levels
+-- 1-2; at level 3 the bag decides). Nothing is given back: the traded food was the price. Returns ok, words.
+M.forget = function(player, squad, itemId, deps)
+    local id, name = M.givenId(player, itemId)
+    if id == nil then
+        return false, 'That is not one of the foods you gave.'
+    end
+
+    for i = 1, M.EXTRA_MAX do
+        if player:getCharVar('SQUAD_FOODX_' .. i) == id then
+            player:setCharVar('SQUAD_FOODX_' .. i, 0)
+        end
+    end
+
+    player:setCharVar('SQUAD_FOODD_' .. id, 0)
+    local moved = {}
+    for _, mate in ipairs(squad or {}) do
+        if player:getCharVar(M.pickVar(mate.id)) == id and not bagMode(player) then
+            M.set(player, mate, 0, deps)
+            moved[#moved + 1] = mate.name
+        end
+    end
+
+    return true, string.format('Your squad forgot %s.%s', name,
+        #moved > 0 and string.format(' %s pick%s its own food again.', table.concat(moved, ', '), #moved == 1 and 's' or '') or '')
 end
 
 -- what unlocking a food costs: its average auction house price, moved by the launcher's price rule
@@ -525,6 +568,23 @@ end
 
 -- !squad food <slot> [auto]. Returns true when it handled the command.
 M.command = function(player, squad, arg1, arg2, deps)
+    -- (2026-12-10) !squad food forget <food>: a food you gave, by name or item id (the rest of the words)
+    if string.lower(tostring(arg1 or '')) == 'forget' then
+        if arg2 == nil or arg2 == '' then
+            local names = {}
+            for _, meal in ipairs(M.extras(player)) do
+                names[#names + 1] = meal.name
+            end
+
+            deps.say(player, #names > 0 and ('!squad food forget <food>. Foods you gave: ' .. table.concat(names, ', ')) or 'You have given your squad no food of its own.')
+            return true
+        end
+
+        local _, words = M.forget(player, squad, arg2, deps)
+        deps.say(player, words)
+        return true
+    end
+
     local slot = tonumber(arg1)
     if slot == nil then
         return false
@@ -590,7 +650,8 @@ end
 --                                                        the bag cannot be read)
 --   squadfood:note|<ok or bad>|<words>                    the answer to a change
 --   squadfood:end
--- A change: pick <id> | auto | unlock <id> (levels 1-2: pays the gil) | mode <0-2> (level 3).
+-- A change: pick <id> | auto | unlock <id> (levels 1-2: pays the gil) | mode <0-2> (level 3) | (2026-12-10) forget <id>
+-- (a food you gave; cap3 foodforget).
 -- deps = { food, say, trusts, chooseFood }
 -----------------------------------
 M.LINE_MAX = 140 -- the game cuts a chat line after 150 bytes
@@ -745,7 +806,9 @@ M.uiLines = function(player, squad, slotArg, word, value, deps)
     local ok, words = nil, nil
     word = string.lower(tostring(word or ''))
     if word ~= '' then
-        if food.enabled then
+        if word == 'forget' then -- (2026-12-10) the Forget button of a food you gave (any mate's tab)
+            ok, words = M.forget(player, squad, value, deps)
+        elseif food.enabled then
             ok, words = M.uiChange(player, mate, word, value, deps, l3)
         else
             ok, words = false, 'Squad food is switched off.'

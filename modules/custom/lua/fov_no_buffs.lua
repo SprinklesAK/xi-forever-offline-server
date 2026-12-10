@@ -16,6 +16,10 @@
 -- Squad mates out with you get the page's exp too (capped for their level); needs squad.lua 1.7+ (xi.squad.grantExp).
 -- Picking a turned-off option in the book costs nothing and says so.
 -- (2026-11-28) The launcher's "Field Support" switch (main.ENABLE_FIELD_SUPPORT) turns the Field Support buffs and food back on.
+-- (2026-12-09, Hurami for a player: "the normal FoV/GoV experience rates, rather than the kill-based caps") The launcher's
+-- "Retail page EXP" switch (main.FOV_RETAIL_EXP, off by default): a finished page gives its full experience reward as on
+-- retail (the page's reward, times the page rate only when that is above 1), with no one-kill cap. Iron, Steel and
+-- Silver characters keep the era cap. A page rate of 0 still means no page exp.
 -----------------------------------
 require('modules/module_utils')
 require('scripts/globals/regimes')
@@ -86,6 +90,30 @@ local function eraCap(level)
     end
 
     return math.floor(cap * rate)
+end
+
+-- (2026-12-09) "Retail page EXP": the page's own reward (regimes.lua gave reward x BOOK_EXP_RATE), times the rate
+-- only when that is above 1, and no cap. Off, or for a hardcore character, the era cap above.
+local function retailOn(player)
+    if (tonumber(xi.settings.main.FOV_RETAIL_EXP) or 0) ~= 1 then
+        return false
+    end
+
+    local mode = player and player.getCharVar and player:getCharVar('[HC]Mode') or 0
+    return not (mode >= 1 and mode <= 3)
+end
+
+local function pageGain(player, pageExp, level)
+    if retailOn(player) then
+        local rate = tonumber(xi.settings.main.BOOK_EXP_RATE) or 1
+        if rate <= 0 then
+            return 0
+        end
+
+        return math.floor(pageExp / rate * math.max(1, rate) + 0.5)
+    end
+
+    return math.min(pageExp, eraCap(level))
 end
 
 local prowessBuff, prowessMessage = {}, {}
@@ -192,13 +220,14 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
         end
     end
 
-    -- the page's exp (already x "Experience from Fields/Grounds pages"), capped like one era kill
+    -- the page's exp (already x "Experience from Fields/Grounds pages"), capped like one era kill (or, with
+    -- "Retail page EXP" on, the full page reward)
     local pageExp = math.floor(held.exp or 0)
     if pageExp <= 0 then
         return
     end
 
-    local mine = math.min(pageExp, eraCap(player:getMainLvl()))
+    local mine = pageGain(player, pageExp, player:getMainLvl())
     if mine > 0 then
         player:addExp(mine)
     end
@@ -209,7 +238,7 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
         if ok and type(mates) == 'table' then
             local names = {}
             for _, entry in ipairs(mates) do
-                local gain = math.min(pageExp, eraCap(entry.mate:getMainLvl()))
+                local gain = pageGain(player, pageExp, entry.mate:getMainLvl())
                 local done = pcall(xi.squad.grantExp, player, entry.mate, entry.squadId, gain)
                 if done then
                     table.insert(names, string.format('%s %d', entry.mate:getPacketName(), gain))

@@ -272,3 +272,28 @@ TEST_CASE("Place: a caster with TA partner never takes the partner spot (it stan
     peers = { peer(sp::TaPartner, false), peer(sp::TaPartner, true, true, true) };
     CHECK(sp::Place(peers, true).partner); // (the melee one is still the partner)
 }
+
+TEST_CASE("BehindTankSpot: a caster on the line enemy -> tank, beyond the tank (2026-12-10, Discord Frost)")
+{
+    // enemy at the origin, tank 3 yalms east: a caster with a 12 yalm distance stands 12 yalms east
+    auto s = sp::BehindTankSpot(0.0f, 0.0f, 3.0f, 0.0f, 12.0f, false, 0);
+    REQUIRE(s.has_value());
+    CHECK(approx(s->x, 12.0f));
+    CHECK(approx(s->z, 0.0f));
+    // a short distance never puts it between the enemy and the tank: at least the tank + TankGap
+    s = sp::BehindTankSpot(0.0f, 0.0f, 3.0f, 0.0f, 2.0f, false, 0);
+    REQUIRE(s.has_value());
+    CHECK(approx(s->x, 3.0f + sp::TankGap));
+    // a melee mate stands at its swing's distance on the tank's side
+    s = sp::BehindTankSpot(0.0f, 0.0f, 0.0f, 3.0f, 2.0f, true, 0);
+    REQUIRE(s.has_value());
+    CHECK(approx(s->z, 2.0f));
+    // the second mate fans out, the same distance from the enemy
+    auto s2 = sp::BehindTankSpot(0.0f, 0.0f, 3.0f, 0.0f, 12.0f, false, 1);
+    REQUIRE(s2.has_value());
+    CHECK(approx(std::sqrt(s2->x * s2->x + s2->z * s2->z), 12.0f));
+    CHECK(s2->z > 0.5f);
+    // no line: the tank stands on the enemy
+    CHECK_FALSE(sp::BehindTankSpot(0.0f, 0.0f, 0.05f, 0.0f, 12.0f, false, 0).has_value());
+    CHECK(sp::HoldsWhileHated(sp::BehindTank, true, 5.0f, 12.0f));
+}

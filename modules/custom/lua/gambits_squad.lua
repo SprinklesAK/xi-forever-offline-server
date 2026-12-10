@@ -109,11 +109,13 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (Gambits-only plan, cap pet1) t = pet: a pet command of the mate itself, NAME = the command (CALL, FIGHT, HEEL, REWARD, REPAIR,
 -- RELEASE, MANEUVER; squad_pet_rule.lua)
 -- (Gambits-only plan, cap ws1) w = ws: a weapon skill on the mate's enemy, NAME = BEST or the weapon skill (xi.weaponskill)
+-- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
+-- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws' }
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -562,6 +564,16 @@ function G.decodeRule(text, index)
         if action[2] == nil then
             return nil, 'rule ' .. index .. ': a burst tier cap must be a number'
         end
+    elseif kind == 'cleanse' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': Remove ailment needs its ailments as a number'
+        end
+    elseif kind == 'erase' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': Erase needs its effects as a number'
+        end
     end
 
     local rule = { id = 'r' .. index, on = f[1] == '1', target = target, include = include, exclude = exclude,
@@ -796,6 +808,16 @@ function G.encodeRule(rule, index)
     local name = NAMED[rule.action[1]] and rule.action[2] or nil
     if rule.action[1] == 'burstcap' then
         name = whole(name) and name >= 1 and name <= 6 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'cleanse' then
+        name = whole(name) and name >= 1 and name <= 511 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'erase' then
+        name = whole(name) and name >= 1 and name <= 32767 and string.format('%d', name) or nil
         if name == nil then
             return nil
         end
@@ -1251,6 +1273,31 @@ function G.capsMore()
         words[#words + 1] = 'ooc1'
     end
 
+    -- (2026-12-09, Discord blitz) wspref1: a mate's preferred weapon skills (wpg / wps; squad_ws_pref.lua). Only with the
+    -- map server that narrows by the list: without it the list would be stored and do nothing.
+    do
+        local okP, Pw = pcall(require, 'modules/custom/lua/squad_ws_pref')
+        if okP and type(Pw) == 'table' and Pw.engineReady() then
+            words[#words + 1] = 'wspref1'
+            -- (2026-12-10) wspref2: the list also works for you (!gambits) and for bots (this map server narrows a character's list)
+            if type(rawget(_G, 'SquadPreferWeaponSkillsChar')) == 'function' then
+                words[#words + 1] = 'wspref2'
+            end
+        end
+    end
+
+    -- (2026-12-09, Discord blitz) smart1: the actions "curefit" (kind h) and "cleanse" (kind a, NAME = the ailments)
+    if R ~= nil and type(R.smartReady) == 'function' and R.smartReady() then
+        words[#words + 1] = 'smart1'
+        words[#words + 1] = 'smart2' -- (2026-12-10) the action "erase" (kind z, NAME = the ticked erasable effects)
+    end
+
+    -- (2026-12-10, Discord #suggestions) sugg1: the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (argument a damage type name:
+    -- SLASHING ... DARK, R.WEAKNESS_TYPES) and the mate position "tank" (Behind the tank)
+    if R ~= nil and type(R.suggestReady) == 'function' and R.suggestReady() then
+        words[#words + 1] = 'sugg1'
+    end
+
     -- (2026-12-08, owner S5) early1: the rule flag "e" = Refresh early (Rule Set early = true)
     if R ~= nil and type(R.earlyReady) == 'function' and R.earlyReady() then
         words[#words + 1] = 'early1'
@@ -1506,7 +1553,9 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
-            or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady())) then
+            or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
+            -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
+            or (R.SUGGEST_NAMES ~= nil and R.SUGGEST_NAMES[name] and not (healerOk and R.suggestReady ~= nil and R.suggestReady())) then
             -- (not on this server; 2026-11-29: OUT_OF_COMBAT needs that map server; 2026-11-30: the roll conditions too;
             -- 2026-12-01: lucky / not lucky and the role conditions too)
         elseif spec == 'ja' then
@@ -1536,6 +1585,10 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             if healerOk then
                 lists.c[#lists.c + 1] = name .. ':i' -- (2026-12-03) i = an immunity name (xi.immunity: SLOW, BLIND ...)
             end
+        elseif spec == 'dmgtype' or spec == 'twohour' then
+            -- (2026-12-10) k = a name from a list the editor knows for that condition: a damage type (R.WEAKNESS_TYPES:
+            -- SLASHING ... DARK) or a 2-hour (R.TWO_HOUR_TYPES: ANY, CHAINSPELL ...)
+            lists.c[#lists.c + 1] = name .. ':k'
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end
@@ -2279,6 +2332,85 @@ requests.smba = function(player, w)
         G.reply(player, w[2], 'smb', mate.slot, 'dropped')
         G.reply(player, w[2], 'end', 1)
     end
+end
+
+-- ---------------------------------------------------------------- (2026-12-09, capability "wspref1") preferred weapon skills
+-- wpg <n> <slot>                 -> GSQ|n|wp|slot|JOB|<id:NAME,id:NAME or ->|out|eng|used, GSQ|n|end|1
+--                                   the mate's ordered list for its main job (squad_ws_pref.lua); out 0/1; eng 1/0 = this map
+--                                   server narrows by it; used = how many of the listed ones the called mate can use now
+--                                   (0 = the list is not applied: it chooses among all), - when it is not called
+-- wps <n> <slot> <id.id.id or -> -> stores the list (at most 6, in order; - clears it) and, when the mate is out, puts it
+--                                   on at once: the wpg answer
+local function wsPref()
+    local ok, P = pcall(require, 'modules/custom/lua/squad_ws_pref')
+    return ok and type(P) == 'table' and P or nil
+end
+
+local function replyWp(player, id, P, mate)
+    local trust = memberHere(player, mate.id)
+    local job = trust and trust:getMainJob() or mate.mjob
+    local ids = P.get(player, mate.id, job)
+    local text = {}
+    for i, wsId in ipairs(ids) do
+        text[i] = string.format('%d:%s', wsId, P.name(wsId)) -- (6 entries at most: well inside one reply line)
+    end
+
+    G.reply(player, id, 'wp', mate.slot, jobName(job), #text > 0 and table.concat(text, ',') or '-', trust and 1 or 0,
+        P.engineReady() and 1 or 0, trust and string.format('%d', trust:getLocalVar('SQUAD_WSP_USED')) or '-')
+    G.reply(player, id, 'end', 1)
+end
+
+local function wpMate(player, w)
+    local P, mate = wsPref(), mateInSlot(player, w[3])
+    if P == nil then
+        G.reply(player, w[2], 'err', 'server', 'the preferred weapon skills file is missing on the server')
+    elseif mate == nil then
+        G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
+    else
+        return P, mate
+    end
+
+    return nil, nil
+end
+
+requests.wpg = function(player, w)
+    local P, mate = wpMate(player, w)
+    if P then
+        replyWp(player, w[2], P, mate)
+    end
+end
+
+requests.wps = function(player, w)
+    local P, mate = wpMate(player, w)
+    if P == nil then
+        return
+    end
+
+    local ids, word = {}, tostring(w[4] or '')
+    if word ~= '-' then
+        if word == '' or string.match(word, '^[%d%.]+$') == nil then
+            G.reply(player, w[2], 'err', 'badreq', 'wps needs weapon skill ids joined by dots, or -')
+            return
+        end
+
+        for part in string.gmatch(word, '%d+') do
+            ids[#ids + 1] = tonumber(part)
+        end
+    end
+
+    local trust = memberHere(player, mate.id)
+    local job = trust and trust:getMainJob() or mate.mjob
+    local ok, why = P.set(player, mate.id, job, ids)
+    if not ok then
+        G.reply(player, w[2], 'err', 'badreq', why)
+        return
+    end
+
+    if trust then
+        P.apply(player, trust, mate.id, job) -- (in use at once: no new call)
+    end
+
+    replyWp(player, w[2], P, mate)
 end
 
 -- ---------------------------------------------------------------- (F12, capability "wsset") the WS gear set

@@ -127,6 +127,7 @@ private:
     auto CampThreat(const position_t& camp) -> CBattleEntity*;
 
     timer::time_point m_LastRepositionTime;
+    timer::time_point m_LastAttackedTime{}; // XI: Forever Offline (2026-12-10): the last tick a monster had this squad mate as its target (PathOutToDistance)
     uint8             m_failedRepositionAttempts;
     bool              m_InTransit;
 

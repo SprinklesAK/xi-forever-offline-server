@@ -143,6 +143,9 @@ ai.condition =
     NOT_IN_MELEE_REACH = 80, -- (XI: Forever Offline, Gambits-only plan) the member is farther from its enemy than its melee reach
     IN_MELEE_REACH     = 81, -- (XI: Forever Offline, Gambits-only plan) ... within its melee reach
     REFRESH_EARLY      = 82, -- (XI: Forever Offline, 2026-12-08) marks a "Refresh early" rule (early = true): NOT_STATUS is also true when the effect is about to run out
+    UNDER_TWO_HOUR          = 83, -- (XI: Forever Offline, 2026-12-10) the target has the effect of a 2-hour ability on (Chainspell, Mighty Strikes ...)
+    WEAK_TO            = 84, -- (XI: Forever Offline, 2026-12-10) the target (a monster) takes more of a damage type: argument 1-13 (squad_weakness.h)
+    RESISTS_TO         = 85, -- (XI: Forever Offline, 2026-12-10) ... takes less of it
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)
@@ -192,6 +195,7 @@ ai.select =
     RUNE_DAY            = 18,
     RANDOM_ANIMATION    = 19,
     BEST_AOE_WEAKNESS   = 20, -- (XI: Forever Offline, 2026-11-29) the best -ga nuke of the enemy's weakest element
+    SQUAD_PICK          = 21, -- (XI: Forever Offline, 2026-12-09) the spell is picked by Lua when the rule fires (squad_smart.lua: Cure to fit, Remove ailment)
 }
 ai.s = ai.select
 

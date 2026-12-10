@@ -21,6 +21,8 @@
 
 #include "gambit_char_controller.h"
 
+#include <algorithm>
+#include <array>
 #include <ctime>
 
 #include "ability.h"
@@ -477,7 +479,7 @@ public:
         };
 
         const auto now       = timer::now();
-        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSC_WS"));
+        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV")); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
         if (signature == m_Signature && now < m_RefreshedAt + RefreshEvery)
         {
             return;
@@ -740,6 +742,28 @@ private:
                                  {
                                      return a->getSkillLevel() < b->getSkillLevel();
                                  });
+
+        // XI: Forever Offline (2026-12-10, Discord blitz: "Preferred List is not available for player gambits") the character's
+        // preferred weapon skills (SQUAD_WSP_1..6, the most preferred first; squad.cpp SquadPreferWeaponSkills): the list is cut
+        // down to the listed ones it can use, the MOST preferred LAST, as for a squad mate (the engine's pick among equal
+        // skillchains and its opening pick fall on the last). None of them usable, or no list: all of them, as before.
+        static constexpr std::array<const char*, 6> kPlaces = { "SQUAD_WSP_1", "SQUAD_WSP_2", "SQUAD_WSP_3", "SQUAD_WSP_4", "SQUAD_WSP_5", "SQUAD_WSP_6" };
+        std::vector<CWeaponSkill*>                  listed;
+        for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)
+        {
+            const uint32 wanted = m_PChar->GetLocalVar(*it);
+            const auto   found  = std::ranges::find_if(usable, [wanted](const CWeaponSkill* ws) { return ws->getID() == wanted; });
+            if (wanted != 0 && found != usable.end() && std::ranges::find(listed, *found) == listed.end())
+            {
+                listed.push_back(*found);
+            }
+        }
+
+        m_PChar->SetLocalVar("SQUAD_WSP_USED", static_cast<uint32>(listed.size()));
+        if (!listed.empty())
+        {
+            usable = listed;
+        }
 
         container.tp_skills.clear();
         for (const auto* PWeaponSkill : usable)

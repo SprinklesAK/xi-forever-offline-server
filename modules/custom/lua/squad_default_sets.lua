@@ -56,7 +56,7 @@ return {
         BLM = { name = 'Stock Black Mage',
             rules = {
                 { id = 'r1', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, action = { 'ws', 'BEST' } },
-                { id = 'r2', on = true, target = 'SELF', cond = { 'MB_AVAILABLE' }, action = { 'ja', 'ELEMENTAL_SEAL' } },
+                { id = 'r2', on = true, target = 'SELF', conds = { { 'MB_AVAILABLE', of = 'ENEMY' } }, action = { 'ja', 'ELEMENTAL_SEAL' } },
                 { id = 'r3', on = true, target = 'TARGET', cond = { 'MB_AVAILABLE' }, action = { 'burst' } },
                 { id = 'r4', on = true, target = 'TARGET', cond = { 'NOT_SC_AVAILABLE' }, action = { 'nuke' }, retry = 12 },
                 { id = 'r5', on = true, target = 'SELF', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' } },

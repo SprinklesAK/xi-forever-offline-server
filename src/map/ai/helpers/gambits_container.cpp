@@ -33,6 +33,7 @@
 #include "squad_roll_pick.h"
 #include "squad_threat.h"
 #include "squad_tp_rule.h"
+#include "squad_weakness.h"
 #include "trust_enmity_target.h"
 
 #include "ability.h"
@@ -45,6 +46,7 @@
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 #include "enmity_container.h"
+#include "lua/luautils.h"
 #include "notoriety_container.h"
 #include "recast_container.h"
 #include "spell.h"
@@ -1034,6 +1036,27 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 }
             }
 
+            // XI: Forever Offline (2026-12-10, the owner: "Remove ailment" only ever cleansed the player) a rule whose spell is
+            // picked for its target (Cure to fit, Remove ailment, Erase: G_SELECT::SQUAD_PICK) and has nothing to cast on this
+            // member - no ticked ailment, nothing missing - tries the next member instead of ending on the first one
+            // ("Party: Always"). Not for the two selectors whose action goes to someone other than the one checked.
+            if (targetMatchAllPredicates && gambit.target_selector != G_TARGET::TRIGGER_SELF_ACTION_TARGET &&
+                gambit.target_selector != G_TARGET::TRIGGER_TARGET_ACTION_SELF)
+            {
+                for (const auto& action : gambit.actions)
+                {
+                    if (action.reaction == G_REACTION::MA)
+                    {
+                        if (action.select == G_SELECT::SQUAD_PICK && !SquadPickSpell(potentialTarget, action.select_arg).has_value())
+                        {
+                            targetMatchAllPredicates = false;
+                        }
+
+                        break; // (only the rule's first spell is cast)
+                    }
+                }
+            }
+
             if (targetMatchAllPredicates)
             {
                 if (gambit.target_selector == G_TARGET::TRIGGER_SELF_ACTION_TARGET)
@@ -1161,6 +1184,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             else if (action.select == G_SELECT::BEST_AOE_WEAKNESS)
             {
                 return BestAoeAgainstWeakness(resolvedTarget); // (2026-11-29) the -ga of the target's weakness
+            }
+            else if (action.select == G_SELECT::SQUAD_PICK)
+            {
+                return SquadPickSpell(resolvedTarget, action.select_arg); // (2026-12-09) Cure to fit, Remove ailment
             }
 
             return std::nullopt;
@@ -2214,9 +2241,12 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 // (2026-11-30, the owner: after Call all, the WHM came out first and cast Protectra before the others were
                 // there, then again for each one) not while the squad is still coming out: squad.lua's callMate sets
                 // SQUAD_SETTLE_UNTIL on you (epoch seconds) a few seconds past each mate's arrival
+                // XI: Forever Offline (2026-12-09, Discord Jaymz "Gambits: Parsing list wrong") nor while the party fights: a mate
+                // called while the others fight and you have no weapon out stood and cast Protect before it joined in
                 auto*      PMaster  = Master();
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
-                predicateResults.push_back(!settling && !POwner->PAI->IsEngaged() && (PMaster == nullptr || !PMaster->PAI->IsEngaged()));
+                // (2026-12-10, Discord Jaymz) nor in a town: nothing to prepare for there (the owner: no switch)
+                predicateResults.push_back(!settling && !PartyFighting() && !InTown());
                 continue;
             }
             case G_CONDITION::ERASABLE:
@@ -2260,14 +2290,71 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(triggerTarget->objtype != TYPE_MOB || const_cast<CBattleEntity*>(triggerTarget)->getMod(mod) > -10000);
                 continue;
             }
+            case G_CONDITION::UNDER_TWO_HOUR:
+            {
+                // (2026-12-10, Discord Phenomffxi) the effect of a 2-hour ability is on the subject (squad_weakness.h); the
+                // argument (the owner, 2026-12-10) is one 2-hour's effect id, 0 = any of them
+                bool on = false;
+                for (const auto id : squad::weakness::TwoHourEffects)
+                {
+                    if (squad::weakness::TwoHourWanted(predicate.condition_arg & 0xFFFF, id))
+                    {
+                        on = on || triggerTarget->StatusEffectContainer->HasStatusEffect(static_cast<xi::StatusEffect>(id));
+                    }
+                }
+
+                predicateResults.push_back(on);
+                continue;
+            }
+            case G_CONDITION::WEAK_TO:
+            case G_CONDITION::RESISTS_TO:
+            {
+                // (2026-12-10, Discord arioch) the monster's family data for one damage type (squad_weakness.h)
+                static const std::array<xi::Mod, 4> physical = { xi::Mod::SLASH_SDT, xi::Mod::PIERCE_SDT, xi::Mod::IMPACT_SDT, xi::Mod::HTH_SDT };
+                static const std::array<xi::Mod, 8> elementSdt = {
+                    xi::Mod::FIRE_SDT, xi::Mod::ICE_SDT, xi::Mod::WIND_SDT, xi::Mod::EARTH_SDT,
+                    xi::Mod::THUNDER_SDT, xi::Mod::WATER_SDT, xi::Mod::LIGHT_SDT, xi::Mod::DARK_SDT,
+                };
+                static const std::array<xi::Mod, 8> elementRank = {
+                    xi::Mod::FIRE_RES_RANK, xi::Mod::ICE_RES_RANK, xi::Mod::WIND_RES_RANK, xi::Mod::EARTH_RES_RANK,
+                    xi::Mod::THUNDER_RES_RANK, xi::Mod::WATER_RES_RANK, xi::Mod::LIGHT_RES_RANK, xi::Mod::DARK_RES_RANK,
+                };
+
+                auto*        PMob = const_cast<CBattleEntity*>(triggerTarget);
+                const uint32 type = predicate.condition_arg & 0xFFFF;
+                int32        sdt  = 0;
+                int32        rank = 0;
+                bool         ok   = PMob->objtype == TYPE_MOB;
+                if (type >= 1 && type <= 4)
+                {
+                    sdt = PMob->getMod(physical[type - 1]);
+                }
+                else if (type == 5)
+                {
+                    sdt = PMob->getMod(xi::Mod::UDMGMAGIC);
+                }
+                else if (type >= 6 && type <= 13)
+                {
+                    sdt  = PMob->getMod(elementSdt[type - 6]);
+                    rank = PMob->getMod(elementRank[type - 6]);
+                }
+                else
+                {
+                    ok = false;
+                }
+
+                const bool hit = predicate.condition == G_CONDITION::WEAK_TO ? squad::weakness::IsWeak(sdt, rank) : squad::weakness::Resists(sdt, rank);
+                predicateResults.push_back(ok && hit);
+                continue;
+            }
             case G_CONDITION::ALSO_OUT_OF_COMBAT:
             {
                 // (2026-12-05) "Also out of combat": always true in a fight. Between fights (the out-of-combat pass) it waits,
                 // as OUT_OF_COMBAT does, while the squad is still coming out (SQUAD_SETTLE_UNTIL, squad.lua callMate)
                 auto*      PMaster  = Master();
-                const bool fighting = POwner->PAI->IsEngaged() || (PMaster != nullptr && PMaster->PAI->IsEngaged());
+                const bool fighting = PartyFighting(); // (2026-12-09: the party, as OUT_OF_COMBAT above)
                 const bool settling = PMaster != nullptr && PMaster->GetLocalVar("SQUAD_SETTLE_UNTIL") > nowSeconds();
-                predicateResults.push_back(fighting || !settling);
+                predicateResults.push_back(fighting || (!settling && !InTown())); // (2026-12-10) not in a town between fights
                 continue;
             }
             case G_CONDITION::ROLL_BELOW:
@@ -2407,8 +2494,27 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             }
             case G_CONDITION::SC_AVAILABLE:
             {
+                // XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast", the owner: continue formed chains) an opening
+                // (tier 0) or a formed level 1-2 skillchain that a weapon skill can still continue, once it is 3 s old (the
+                // server's own rule, battleutils.cpp: earlier, a weapon skill only opens anew). Light / Darkness (tier 3+) end it.
+                // A formed chain counts only when one of the owner's weapon skills continues it: a weapon skill that does not would
+                // replace it with a new opening and take the Magic Burst window away from the mages.
                 auto* PSCEffect = triggerTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
-                predicateResults.push_back(PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() == 0);
+                bool  open      = PSCEffect && PSCEffect->GetStartTime() + 3s < timer::now() && PSCEffect->GetTier() <= 2;
+                if (open && PSCEffect->GetTier() > 0)
+                {
+                    const std::list<xi::SkillchainType> resonance = resonanceOf(PSCEffect);
+                    open = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+                                               {
+                                                   const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
+                                                                                                      static_cast<xi::SkillchainType>(skill.secondary),
+                                                                                                      static_cast<xi::SkillchainType>(skill.tertiary) };
+                                                   return skill.skill_type == G_REACTION::WS &&
+                                                          battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
+                                               });
+                }
+
+                predicateResults.push_back(open);
                 continue;
             }
             case G_CONDITION::NOT_SC_AVAILABLE:
@@ -3148,6 +3254,11 @@ auto CGambitsContainer::TryTrustSkill(const bool dryRun) -> bool
                 {
                     return false;
                 }
+
+                if (SkillchainTooFresh(target))
+                {
+                    return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
+                }
             }
 
             if (dryRun)
@@ -3416,6 +3527,11 @@ auto CGambitsContainer::TrySettingsTrustSkill(CBattleEntity* target, const bool 
         return false; // too far: keep the TP and try again next tick (also at 3000 TP)
     }
 
+    if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
+    {
+        return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
+    }
+
     if (dryRun)
     {
         return true;
@@ -3552,6 +3668,11 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
     if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
     {
         return false; // too far: keep the TP, the rule tries again on the next pass
+    }
+
+    if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
+    {
+        return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
     }
 
     if (dryRun)
@@ -4312,6 +4433,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
     int32           bestKind   = 0; // (1 = elemental magic, 0 = Ninjutsu: the magic comes first at the same resistance)
     uint16          bestId     = 0;
     timer::duration bestCast   = 0s;
+    bool            bestNuke   = true;
     for (const auto element : elements)
     {
         const auto entry = std::ranges::find_if(families, [&](const auto& e) { return e.first == element; });
@@ -4351,8 +4473,16 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                 const int32 kind    = PSpell->getSkillType() == xi::SkillType::Ninjutsu ? 0 : 1;
                 const auto  castMs  = std::chrono::duration_cast<std::chrono::milliseconds>(cast).count();
                 const auto  bestMs  = std::chrono::duration_cast<std::chrono::milliseconds>(bestCast).count();
-                const bool  better  = !best.has_value() ||
-                                     squad::burst::Better({ resist, kind, spellId, castMs }, { bestResist, bestKind, bestId, bestMs });
+                // (2026-12-10, Discord Drekster) Banish, Holy and Drain only when no real nuke of the window fits; (Discord
+                // FalconX51 / the owner) but a main White Mage takes its own Banish / Holy first, a main Ninja its own Ninjutsu
+                // (squad_burst_pick.h FirstInBurst)
+                const bool divine    = family == SPELLFAMILY_BANISH || family == SPELLFAMILY_HOLY;
+                const auto burstMain = POwner->GetMJob() == xi::Job::WHM   ? squad::burst::BurstMain::WhiteMage
+                                       : POwner->GetMJob() == xi::Job::NIN ? squad::burst::BurstMain::Ninja
+                                                                           : squad::burst::BurstMain::Other;
+                const bool nuke = squad::burst::FirstInBurst(burstMain, divine, family == SPELLFAMILY_DRAIN, kind == 0);
+                const bool better = !best.has_value() ||
+                                    squad::burst::Better({ resist, kind, spellId, castMs, nuke }, { bestResist, bestKind, bestId, bestMs, bestNuke });
                 if (better)
                 {
                     best       = id;
@@ -4360,6 +4490,7 @@ auto CGambitsContainer::BestBurstSpell(CBattleEntity* target, const uint32 maxTi
                     bestKind   = kind;
                     bestId     = spellId;
                     bestCast   = cast;
+                    bestNuke   = nuke;
                 }
             }
         }
@@ -4513,6 +4644,36 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
     return true;
 }
 
+// XI: Forever Offline (2026-12-09, Discord blitz: Smart Heal, Smart Status Removal): the spell of a "Cure to fit" or "Remove
+// ailment" rule. The choice is made in Lua, where the cure formula and the ailment table are (squad_smart.lua):
+// xi.squad.smartSpell(member, target, arg, n) gives the n-th candidate spell id, best first, 0 when there are no more. The
+// first one the member can cast now (known, MP, recast: GetAvailable) is the rule's spell; none means the rule does not act
+// and the next rule is tried. At most MaxCandidates questions, only when the rule's conditions already hold.
+auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<SpellID>
+{
+    constexpr uint32 MaxCandidates = 12;
+    if (target == nullptr || Spells() == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    for (uint32 n = 1; n <= MaxCandidates; ++n)
+    {
+        const auto id = luautils::callGlobal<uint32>("xi.squad.smartSpell", POwner, target, arg, n);
+        if (id == 0 || id > 0xFFFF)
+        {
+            break;
+        }
+
+        if (const auto available = Spells()->GetAvailable(static_cast<SpellID>(id)); available.has_value())
+        {
+            return available;
+        }
+    }
+
+    return std::nullopt;
+}
+
 // XI: Forever Offline (2026-12-08, Discord Tetsu "Squad: SATA Bug" / the owner; gambits_sata.h MayStack): a paired Sneak or
 // Trick Attack was used and its animation is over - the tick the weapon skill would start. If the mate's set also has a rule
 // for the other of the two whose conditions hold now, and it is ready, it is used first, the same way (a completed ability
@@ -4624,6 +4785,68 @@ void CGambitsContainer::WithdrawSataAfterWeaponSkill(const CBattleEntity* target
         POwner->SetLocalVar("SQUAD_SATA_READY", 0); // (the squad sets READY again from the request on its next tick anyway)
     }
     m_sataReqAbility = 0;
+}
+
+// XI: Forever Offline (2026-12-09, Discord Jaymz "squad ws to fast": SAM under Meikyo Shisui, 4 Enpi at once, 1-2 skillchains)
+// a weapon skill on a target whose skillchain effect (an opening or a formed chain) is under 3 s old neither closes nor
+// continues it (battleutils.cpp: start + 3 s < now), it opens anew and the chain is lost. A squad mate (or a character run
+// by the engine) waits for those 3 s and keeps its TP; the rules try again on the next pass, well inside the 10 s window.
+auto CGambitsContainer::SkillchainTooFresh(const CBattleEntity* PTarget) const -> bool
+{
+    if (PTarget == nullptr || !m_Host->SquadRules())
+    {
+        return false;
+    }
+
+    auto* PSCEffect = PTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::Skillchain);
+    return PSCEffect != nullptr && PSCEffect->GetStartTime() + 3s >= timer::now();
+}
+
+// XI: Forever Offline (2026-12-09, Discord Jaymz "Gambits: Parsing list wrong"): "out of combat" was "the owner and the player
+// are not engaged", so a mate called while the party fought and the player had no weapon out ran its Out of combat rules
+// (Protect) first. Now the owner's side counts: the owner, the player, the player's party and the player's mates.
+auto CGambitsContainer::PartyFighting() const -> bool
+{
+    if (POwner->PAI->IsEngaged())
+    {
+        return true;
+    }
+
+    auto* PMaster = Master();
+    if (PMaster == nullptr)
+    {
+        return false;
+    }
+
+    if (PMaster->PAI->IsEngaged())
+    {
+        return true;
+    }
+
+    for (auto* PMate : PMaster->PTrusts)
+    {
+        if (PMate != nullptr && PMate != POwner && PMate->isAlive() && PMate->PAI->IsEngaged())
+        {
+            return true;
+        }
+    }
+
+    bool fighting = false;
+    PMaster->ForParty([&](CBattleEntity* PMember) {
+        if (!fighting && PMember != nullptr && PMember != PMaster && PMember->isAlive() && PMember->loc.zone == PMaster->loc.zone &&
+            PMember->PAI->IsEngaged())
+        {
+            fighting = true;
+        }
+    });
+
+    return fighting;
+}
+
+auto CGambitsContainer::InTown() const -> bool
+{
+    const auto* PZone = POwner->loc.zone;
+    return PZone != nullptr && POwner->PInstance == nullptr && (PZone->GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown;
 }
 
 } // namespace gambits

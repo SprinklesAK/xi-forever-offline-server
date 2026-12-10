@@ -138,7 +138,8 @@ D.FAMILIES = {
         words = { 'cursna' }, phrases = { 'cursed', 'curse', 'doomed' },
     },
     erase = {
-        name = 'Erase', spells = { 'ERASE' }, kind = 'target', scope = 'all', need = 'status',
+        -- erasable: any effect with the Erasable flag counts (squad_requests.lua noNeed); cures is the fallback list
+        name = 'Erase', spells = { 'ERASE' }, kind = 'target', scope = 'all', need = 'status', erasable = true,
         cures = { 'POISON', 'PARALYSIS', 'BLINDNESS', 'SILENCE', 'SLOW', 'WEIGHT', 'BIND', 'ADDLE', 'BURN', 'FROST', 'CHOKE', 'RASP', 'SHOCK', 'DROWN', 'DIA', 'BIO' },
         roles = { 3, 20 }, words = { 'erase' },
     },

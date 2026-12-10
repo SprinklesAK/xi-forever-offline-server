@@ -18,3 +18,8 @@ npcs:
   # XI: Forever Offline (2026-11-29): the tutorial NPC Selele (the retail tutorial, with our own steps: modules/custom/lua/tutorial_forever.lua)
   17764600:
     content: null
+
+  # XI: Forever Offline (2026-12-08, Hurami: "an out of place NPC"): Zahsa Syalmhaia is a later-era (Abyssea) NPC that
+  # core leaves untagged; with the Abyssea tag she is hidden while Abyssea is off (RESTRICT_CONTENT)
+  17764599:
+    content: abyssea

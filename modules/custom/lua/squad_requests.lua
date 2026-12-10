@@ -215,6 +215,13 @@ local function say(player, mate, event, vars)
         return tostring((vars or {})[key] or '')
     end)
 
+    -- (2026-12-09, Discord "Squad Mate Erase": "you does not need Erase right now") the lines are written for a name; when
+    -- the person is you, the verb follows, and a line that starts with it starts with a capital
+    if vars ~= nil and (vars.who == 'you' or vars.who == 'You') then
+        text = text:gsub('([Yy]ou) does ', '%1 do '):gsub('([Yy]ou) has ', '%1 have '):gsub('([Yy]ou) is ', '%1 are ')
+        text = text:gsub('^you', 'You')
+    end
+
     if R.isBot(mate) and xi.bots ~= nil and xi.bots.requestReply ~= nil then
         xi.bots.requestReply(mate, text)
         return
@@ -1215,6 +1222,22 @@ local function noNeed(d, fam, target)
             return 'noneed'
         end
     elseif fam.need == 'status' then
+        -- (2026-12-09, Discord "Squad Mate Erase": "/p erase" with Attack Down on you got "does not need Erase") Erase takes any
+        -- effect with the Erasable flag, as the Rule Set condition ERASABLE does; its fixed list below missed Attack Down,
+        -- Defense Down, Evasion Down and others. The list stays as the fallback when the flag cannot be read.
+        if fam.erasable then
+            local okFlag, has = pcall(function()
+                return target:hasStatusEffectByFlag(xi.effectFlag.ERASABLE)
+            end)
+            if okFlag and has ~= nil then
+                if has then
+                    return nil
+                end
+
+                return 'noneed'
+            end
+        end
+
         for _, name in ipairs(fam.cures or {}) do
             if hasEffect(target, name) then
                 return nil

@@ -292,6 +292,14 @@ function M.install(member, leader)
                 print(string.format('[gambits] %s: %d rules put in (job %d, level %d)', member:getName(), count, member:getMainJob(), member:getMainLvl()))
             end
 
+            -- (2026-12-10, Discord blitz) its preferred weapon skills, as a mate gets them when called (squad_ws_pref.lua;
+            -- stored on the leader under the member's id). Put on the character itself, not the proxy. Only the list: the old
+            -- squad_ws settings (skillchain roles) are not read for engine-run bots (#72).
+            local okP, P = pcall(require, 'modules/custom/lua/squad_ws_pref')
+            if okP and type(P) == 'table' and type(rawget(_G, 'SquadPreferWeaponSkillsChar')) == 'function' then
+                P.apply(leader, member, M.memberId(member, leader), member:getMainJob())
+            end
+
             return
         end
 

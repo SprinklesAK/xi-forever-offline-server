@@ -714,6 +714,50 @@ describe('Module: xitrove squad bags', function()
             G.set(p, mate, job, 0, 0) -- (taken off)
             rows = ask(p, string.format('2 tagdd btake %s %s 3 %d %d 1', scope, newReqId(), row, item.BRONZE_SWORD))
             assert(rows[1].kind == 'ok' and rows[1][1] == 'btake' and p:getItemCount(item.BRONZE_SWORD) == 1, 'btake once taken off: ' .. tostring(rows[1][1]))
+        end)
+
+        -- (2026-12-09, B2, the owner's play test) the outfit is squad_equip, the one the Gear view shows and !squad
+        -- unequip changes. The char vars SQUAD_BEQ_* of before (where only the starter gear ever landed) are not read:
+        -- a starter piece left there does not keep it "worn" after it was taken off.
+        it('level 3: the old SQUAD_BEQ_ vars do not count; what is worn is the outfit the Gear view shows', function()
+            assert(type(GetSquad) == 'function', 'this test build has no squad module (GetSquad): the adapter cannot name a bag')
+            local G = require('modules/custom/lua/squad_bag_gear')
+
+            local p, accid = spawn()
+            local mate     = mateOf(p, 3)
+            local scope    = scopeOf(p)
+            local job      = nil
+            for _, m in ipairs(GetSquad(p:getID())) do
+                if m.id == mate then
+                    job = m.mjob
+                end
+            end
+
+            assert(job and job > 0, 'fixture: the mate\'s job')
+            XiTroveTest.insertBagRow(accid, p:getID(), mate, item.BRONZE_SWORD, 1)
+            -- as the owner's world had it: the starter piece in the old vars, and not in the outfit (taken off)
+            p:setCharVar('SQUAD_BEQJ_' .. mate, 2 ^ (job - 1))
+            p:setCharVar(string.format('SQUAD_BEQ_%d_%d', mate, job * 100 + 0), item.BRONZE_SWORD)
+            local row = bagRows(accid, mate)[1].id
+
+            -- worn through the ordinary outfit (squad_equip): refused
+            SetSquadEquip(mate, job, 0, item.BRONZE_SWORD)
+            assert(G.wornCount(p, (function()
+                for _, m in ipairs(GetSquad(p:getID())) do
+                    if m.id == mate then
+                        return m
+                    end
+                end
+            end)(), item.BRONZE_SWORD, nil) == 1, 'the outfit in squad_equip is what is worn')
+            local rows = ask(p, string.format('2 tagde btake %s %s 3 %d %d 1', scope, newReqId(), row, item.BRONZE_SWORD))
+            assert(rows[1].kind == 'err' and rows[1][1] == 'worn', 'btake of a piece worn in squad_equip: ' .. tostring(rows[1][1]))
+
+            -- taken off the ordinary way: free, whatever the old vars say
+            SetSquadEquip(mate, job, 0, 0)
+            rows = ask(p, string.format('2 tagdf btake %s %s 3 %d %d 1', scope, newReqId(), row, item.BRONZE_SWORD))
+            assert(rows[1].kind == 'ok' and rows[1][1] == 'btake' and p:getItemCount(item.BRONZE_SWORD) == 1, 'btake with only the old vars: ' .. tostring(rows[1][1]))
+
+            p:setCharVar(string.format('SQUAD_BEQ_%d_%d', mate, job * 100 + 0), 0)
             p:setCharVar('SQUAD_BEQJ_' .. mate, 0)
         end)
 

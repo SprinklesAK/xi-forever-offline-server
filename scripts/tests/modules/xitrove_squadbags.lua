@@ -182,6 +182,45 @@ describe('Module: squad bags (the squad scripts)', function()
         assert(bags.use(p, squad[1].id, item.ECHO_DROPS) == false, 'a use without the bags')
     end)
 
+    -- (2026-12-09, B2, the owner's play test) level 3's starter gear: into the bag, worn through the mate's ordinary
+    -- outfit (squad_equip, what the Gear view shows), only in an empty slot, once per mate; no level-1/2 starter mark.
+    it('level 3: the starter gear goes into the bag and is worn in squad_equip, the outfit the Gear view shows', function()
+        assert(type(GetSquad) == 'function' and type(SetSquadEquip) == 'function', 'this test build has no squad module')
+        local p, accid = spawn()
+        local squad    = squadOf(p, 'Vega')
+        local mateId   = squad[1].id
+        local gear     = require('modules/custom/lua/squad_bag_gear')
+        local SWORD, HARNESS, HELM = item.BRONZE_SWORD, 12568, 12497 -- (Leather Vest / Brass Hairpin: any gear works here)
+        local fresh = function()
+            for _, m in ipairs(GetSquad(p:getID())) do
+                if m.id == mateId then
+                    return m
+                end
+            end
+        end
+
+        local job = fresh().mjob
+        assert(job and job > 0, 'fixture: the mate\'s job')
+        SetSquadEquip(mateId, job, 4, HELM) -- (already wears a head piece: it stays)
+        local mate = fresh()
+
+        assert(gear.starter(p, mate, { [0] = SWORD, [4] = 13184, [5] = HARNESS }) == 3, 'three pieces into the bag')
+        local worn = gear.outfits(p, mate.id)[job] or {}
+        assert(worn[0] == SWORD and worn[5] == HARNESS, 'the starter pieces are worn in squad_equip')
+        assert(worn[4] == HELM, 'a piece it already wore was replaced')
+        assert(worn[gear.STARTER_MARK] == nil, 'the level-1/2 starter mark was set')
+        assert(p:getCharVar('SQUAD_BEQJ_' .. mate.id) == 0, 'the old char vars were written')
+        assert(bagOf(accid, mate.id)[SWORD] == 1 and bagOf(accid, mate.id)[13184] == 1, 'the pieces are in the bag')
+
+        -- worn counts follow the outfit: taken off the ordinary way, it is no longer worn
+        assert(gear.wornCount(p, fresh(), SWORD, nil) == 1, 'the sword is worn')
+        SetSquadEquip(mate.id, job, 0, 0)
+        assert(gear.wornCount(p, fresh(), SWORD, nil) == 0, 'the sword is still worn after it was taken off')
+
+        -- once per mate
+        assert(gear.starter(p, fresh(), { [0] = SWORD }) == 0 and bagOf(accid, mate.id)[SWORD] == 1, 'a second starter')
+    end)
+
     -- (step 3) the map server's ammunition hook against the real bag. The mate is a stand-in table: no mate is called
     -- out in this file, so the C++ side (counting shots, stopping at 0) is covered by the Catch2 tests only.
     it('level 3: shots are taken out of the bag; the bag wins; the owner is told once at zero', function()

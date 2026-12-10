@@ -736,7 +736,9 @@ end
 -- (SQUAD_POS_). Every reader keeps reading the per-mate var; !squad job swaps them: the old job's values are saved under
 -- <var><mate id>_J<job> (stored + 1, so 0 = never saved), and the new job's are loaded when it has any. A job without saved
 -- values keeps what the mate has (the per-mate value is the fallback). The action switches are not part of it.
-J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_' }
+-- (2026-12-10, Discord Jaymz "Save squad settings per job per toon") also Auto-attack (SQUAD_AUTOATK_) and Rest in fights
+-- (SQUAD_RESTFIGHT_): the four rows of the Squads menu (Range, Attack, Position, Rest) are all kept per job now
+J.PER_JOB_VARS = { 'SQUAD_AI_', 'SQUAD_PROLE_', 'SQUAD_RANGE_', 'SQUAD_POS_', 'SQUAD_AUTOATK_', 'SQUAD_RESTFIGHT_' }
 
 function J.jobVarName(prefix, mateId, jobId)
     return string.format('%s%d_J%d', prefix, mateId, jobId)

@@ -1694,9 +1694,21 @@ function S.idleTick(mob, master, now, has, defaultPick)
 
     -- support out of combat only where the avatar's upkeep is charged (an older xi_map would make it a free buff bot)
     -- (2026-11-30) and for a Rule Set's "Out of combat" pact rule on its way (the rule itself asked for it)
-    if (settings.idle or (st.intent ~= nil and st.intent.engine)) and S.engineReady() then
+    -- (2026-12-10, Discord Jaymz "out of combat gambits fire in town") none of it in a town, as the engine's Out of combat
+    -- rules there (CGambitsContainer::InTown)
+    if (settings.idle or (st.intent ~= nil and st.intent.engine)) and S.engineReady() and not S.inTown(mob) then
         plan(mob, master, nil, now, has, defaultPick, false)
     end
+end
+
+-- (2026-12-10) the mate stands in a town: a zone whose type mask has City (xi.zoneType.CITY = 1)
+function S.inTown(mob)
+    local ok, mask = pcall(function()
+        return mob:getZone():getTypeMask()
+    end)
+
+    mask = ok and tonumber(mask) or 0
+    return mask % 2 == 1
 end
 
 -- the mate sits down to rest: a player releases the avatar first; so does the mate (and calls none while it rests)

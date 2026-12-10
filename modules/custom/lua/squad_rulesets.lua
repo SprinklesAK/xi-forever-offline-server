@@ -63,8 +63,13 @@ R.JOB_IDS =
 -- one is open, else its opening pick) or one by name (xi.weaponskill: SAVAGE_BLADE ...), used on its enemy; the conditions
 -- say when (TP, a skillchain to close, a partner ready to close). Needs R.wsReady's map server. A set with a weapon skill
 -- rule decides every weapon skill of the mate: the automatic ones (skillchain roles, the weapon skill settings) stop.
+-- (2026-12-09, Discord blitz) curefit = { 'curefit' }: the Cure tier that fits what the target is missing; cleanse =
+-- { 'cleanse', mask }: the spell that removes one of the ticked ailments the target has (squad_smart.lua S.AILMENTS:
+-- 1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest
+-- by Erase). Both need R.smartReady's map server.
 local ACTION_KINDS = { spell = true, family = true, ja = true, ranged = false, nuke = false, burst = false, burstcap = 'tier', gaweak = false,
-                       pact = true, enweak = false, item = true, pet = true, ws = true }
+                       pact = true, enweak = false, item = true, pet = true, ws = true, curefit = false, cleanse = 'mask',
+                       erase = 'emask' } -- (2026-12-10) erase = { 'erase', mask }: Erase for the ticked erasable effects (squad_smart.lua S.ERASABLES, 1-32767)
 R.ACTION_KINDS = ACTION_KINDS
 R.MAX_BURST_TIER = 6
 
@@ -407,7 +412,26 @@ R.CONDITIONS =
     -- (ranged attacks as a Stock row) the member stands farther from its enemy than its melee reach / within it; false with
     -- no enemy. "Enemy: I am out of melee reach -> Ranged attack". R.wsOnlyReady
     NOT_IN_MELEE_REACH = 'none', IN_MELEE_REACH = 'none',
+    -- (2026-12-10, Discord Phenomffxi) the subject has the effect of a 2-hour ability on: "Enemy: is under a 2-hour -> Stun".
+    -- (Discord arioch) the subject (a monster) takes more / less of a damage type: { 'WEAK_TO', 'SLASHING' } (R.WEAKNESS_TYPES),
+    -- from its family's data; many families have none, then both are false. R.suggestReady
+    -- (2026-12-10, the owner) which 2-hour: { 'UNDER_TWO_HOUR', 'CHAINSPELL' } or 'ANY' (R.TWO_HOUR_TYPES; none given = ANY)
+    UNDER_TWO_HOUR = 'twohour', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
 }
+
+-- (2026-12-10) the 2-hours of UNDER_TWO_HOUR, as their effect ids (squad_weakness.h TwoHourEffects); ANY = 0 = any of them
+R.TWO_HOUR_TYPES = { ANY = 0, MIGHTY_STRIKES = 44, HUNDRED_FISTS = 46, MANAFONT = 47, CHAINSPELL = 48, PERFECT_DODGE = 49,
+                     INVINCIBLE = 50, BLOOD_WEAPON = 51, SOUL_VOICE = 52, EAGLE_EYE_SHOT = 53, MEIKYO_SHISUI = 54,
+                     ASTRAL_FLOW = 55, SPIRIT_SURGE = 126, AZURE_LORE = 163, OVERDRIVE = 166, TRANCE = 376 }
+
+-- (2026-12-10) the damage types of WEAK_TO / RESISTS_TO, as the engine numbers them (squad_weakness.h Type)
+R.WEAKNESS_TYPES = { SLASHING = 1, PIERCING = 2, BLUNT = 3, HAND_TO_HAND = 4, MAGIC = 5, FIRE = 6, ICE = 7, WIND = 8,
+                     EARTH = 9, THUNDER = 10, WATER = 11, LIGHT = 12, DARK = 13 }
+R.SUGGEST_NAMES = { UNDER_TWO_HOUR = true, WEAK_TO = true, RESISTS_TO = true }
+-- true when xi_map has them (squad.cpp registers SquadSuggest1210Engine; also the town rule and "Behind the tank")
+function R.suggestReady()
+    return type(rawget(_G, 'SquadSuggest1210Engine')) == 'function'
+end
 
 -- (F2) the comparisons of a count, as the engine numbers them (squad_threat.h CountMatches)
 R.COUNT_CMP = { AT_LEAST = 0, EXACTLY = 1, AT_MOST = 2, MORE_THAN = 3, FEWER_THAN = 4 }
@@ -699,6 +723,11 @@ R.REFUSED_CONDITIONS =
 -- (2026-12-08, owner S5) early = true: "Refresh early": a rule that casts a spell when a status is missing also casts it when
 -- that status is about to run out (within the spell's cast time + 2 s), so the effect never drops. Only for a spell or family
 -- action. Needs the xi_map that registers SquadRefreshEarlyEngine.
+-- (2026-12-09, Discord blitz) the actions curefit and cleanse: the engine's SQUAD_PICK asks squad_smart.lua for the spell
+function R.smartReady()
+    return type(rawget(_G, 'SquadSmartPickEngine')) == 'function'
+end
+
 function R.earlyReady()
     return type(rawget(_G, 'SquadRefreshEarlyEngine')) == 'function'
 end
@@ -792,6 +821,10 @@ local function conditionProblem(cond)
 
     if R.PET_COND_NAMES[name] and not R.petReady() then
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: pets)'
+    end
+
+    if R.SUGGEST_NAMES[name] and not R.suggestReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-10)'
     end
 
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
@@ -960,6 +993,14 @@ local function conditionProblem(cond)
 
         if known('immunity', arg.immunity) == false or (type(xi) == 'table' and type(rawget(xi, 'immunity')) == 'table' and arg.immunity == 'NONE') then
             return 'unknown immunity ' .. arg.immunity
+        end
+    elseif spec == 'twohour' then -- (2026-12-10) none given = ANY
+        if arg ~= nil and arg ~= '' and (type(arg) ~= 'string' or R.TWO_HOUR_TYPES[arg] == nil) then
+            return name .. ' needs a 2-hour: ANY, CHAINSPELL, MIGHTY_STRIKES, MANAFONT ... (or nothing for any)'
+        end
+    elseif spec == 'dmgtype' then -- (2026-12-10)
+        if type(arg) ~= 'string' or R.WEAKNESS_TYPES[arg] == nil then
+            return name .. ' needs a damage type: SLASHING, PIERCING, BLUNT, HAND_TO_HAND, MAGIC or an element (FIRE ... DARK)'
         end
     elseif spec == 'family' then
         if type(arg) ~= 'table' or not isName(arg.family) then
@@ -1277,7 +1318,7 @@ function R.ruleProblems(rule)
     local action = rule.action
     local named = type(action) == 'table' and ACTION_KINDS[action[1]]
     if named == nil then
-        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier } or { ranged|nuke|burst|gaweak|enweak }'
+        out[#out + 1] = 'action must be { spell|family|ja|pact|item|pet|ws, NAME }, { burstcap, tier }, { cleanse, ailments }, { erase, effects } or { ranged|nuke|burst|gaweak|enweak|curefit }'
     elseif action[1] == 'pet' then
         problem = 'action pet needs a NAME'
         if isName(action[2]) then
@@ -1300,6 +1341,18 @@ function R.ruleProblems(rule)
         problem = R.itemProblem(action[2], rule.target)
         if problem then
             out[#out + 1] = problem
+        end
+    elseif action[1] == 'erase' then
+        if not R.smartReady() then
+            out[#out + 1] = 'Erase (with ticks) needs the updated map server (xi_map, 2026-12-09)'
+        elseif not isWhole(action[2], 1, 32767) then
+            out[#out + 1] = 'erase needs its effects as a number 1-32767 (squad_smart.lua S.ERASABLES)'
+        end
+    elseif (action[1] == 'curefit' or action[1] == 'cleanse') and not R.smartReady() then
+        out[#out + 1] = (action[1] == 'curefit' and 'Cure to fit' or 'Remove ailment') .. ' needs the updated map server (xi_map, 2026-12-09)'
+    elseif named == 'mask' then
+        if not isWhole(action[2], 1, 511) then
+            out[#out + 1] = 'cleanse needs its ailments as a number 1-511 (1 Petrification, 2 Sleep, 4 Silence, 8 Paralysis, 16 Doom / Curse, 32 Blindness, 64 Poison, 128 Disease, 256 the rest)'
         end
     elseif action[1] == 'gaweak' and not R.ecosystemReady() then
         out[#out + 1] = 'the -ga nuke against the weakness needs the updated map server (xi_map, 2026-11-29)'

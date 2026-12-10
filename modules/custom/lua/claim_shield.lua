@@ -3,7 +3,9 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('claim_shield')
+-- (XI: Forever Offline) off: it was commented out in modules/init.txt; switched off here instead (2026-12-10) so init.txt
+-- matches Phoenix on that line and their updates merge cleanly
+local m = Module:new('claim_shield', false)
 
 local claimshieldTime = 5000 -- Milliseconds.
 

@@ -26,7 +26,9 @@ g_mixins.families.colibri_mimic = function(colibriMob)
         if
             target:getAnimationSub() ~= openBeak and
             spell:tookEffect() and
-            (caster:isPC() or caster:isPet()) and
+            -- (XI: Forever Offline, 2026-12-10, silenthill27: "my red mage is going to town on them ... without getting them
+            -- back") squad mates are trusts; they stand in for party members, so their spells are copied too
+            (caster:isPC() or caster:isPet() or caster:getObjType() == xi.objType.TRUST) and
             (spell:getSpellGroup() ~= xi.magic.spellGroup.BLUE or target:getLocalVar('[colibri]reflect_blue_magic') == 1)
         then
             target:setLocalVar('[colibri]spellToMimic', spell:getID()) -- which spell to mimic

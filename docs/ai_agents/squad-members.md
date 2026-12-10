@@ -45,7 +45,7 @@ party member, and every squad or Gambits feature has to work for all three unles
   squad mates.
 - Where members stand is one spacing service, `squad_spacing.h` (`squad::spacing`): the companions of the party in party
   order (`Companions`: the party's characters, then the trusts), their slot (`SlotOf`), where a body is headed (`PendingSpot`:
-  a trust's path end, a bot's reservation from bots.cpp), the chosen position spot (`ChosenSpot`: behind, TA partner, with
+  a trust's path end, a bot's reservation from bots.cpp), the chosen position spot (`ChosenSpot`: behind, TA partner, behind the tank, with
   you) and the whole chosen position step of a fight tick (`PlaceChosen`: the hold while the monster is on it, the detour hold,
   `SQUAD_POS_STATE`), the camp hold spot (`CampSpot`). The trust controller calls it; bots.cpp counts the mates' spots (`TrustSpots`) in its
   occupancy; bots.lua calls `SquadPositionSpot`, `SquadCampSpot` and `SquadFollowDistance` (follow distances live in

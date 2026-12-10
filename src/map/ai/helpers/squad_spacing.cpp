@@ -218,6 +218,53 @@ auto ChosenSpot(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTarg
         return out;
     }
 
+    // (2026-12-10, Discord Frost; the owner: bots too) Behind the tank: on the line from the enemy through the one it attacks,
+    // beyond that one, fanned out by its place among the companions set to Behind the tank on this enemy. No tank (the enemy is on
+    // this member or on nobody, or its target is over TankReach away): its usual place.
+    if (mode == sp::BehindTank)
+    {
+        const CBattleEntity* PTank = PTarget->GetBattleTarget();
+        if (PTank == nullptr || PTank == PBody || !PTank->isAlive() || distance(PTank->loc.p, PTarget->loc.p) > sp::TankReach)
+        {
+            out.state = sp::StateNoTank;
+            return out;
+        }
+
+        int index = 0;
+        for (auto* PMate : all)
+        {
+            if (PMate == PBody)
+            {
+                break;
+            }
+
+            if (PMate->GetLocalVar("SQUAD_POSITION") == sp::BehindTank && PMate->GetBattleTarget() == PTarget)
+            {
+                ++index;
+            }
+        }
+
+        const auto spot = sp::BehindTankSpot(PTarget->loc.p.x, PTarget->loc.p.z, PTank->loc.p.x, PTank->loc.p.z, radius, melee, index);
+        if (!spot.has_value())
+        {
+            out.state = sp::StateNoTank;
+            return out;
+        }
+
+        position_t goal = PTarget->loc.p; // (the enemy's height: the path finds the floor)
+        goal.x          = spot->x;
+        goal.z          = spot->z;
+        out.state       = sp::StateBehindTank;
+        out.spot        = goal;
+        out.slack       = sp::RangedSlack;
+        if (melee)
+        {
+            out.slack = sp::MeleeSlack;
+        }
+
+        return out;
+    }
+
     const sp::Point enemy{ PTarget->loc.p.x, PTarget->loc.p.z };
     const float     facing = rotationToRadian(PTarget->loc.p.rotation);
     // (r3) the TA partner's spot: behind the enemy, turned towards the player (at most 60 degrees): always there in a fight
@@ -330,13 +377,13 @@ auto PlaceChosen(CCharEntity* PMaster, CBattleEntity* PBody, CBattleEntity* PTar
     }
 
     const auto mode = static_cast<int32>(PBody->GetLocalVar("SQUAD_POSITION"));
-    if (mode != sp::Behind && mode != sp::TaPartner && mode != sp::WithYou)
+    if (mode != sp::Behind && mode != sp::TaPartner && mode != sp::WithYou && mode != sp::BehindTank)
     {
         PBody->SetLocalVar("SQUAD_POS_STATE", sp::StateNone);
         return out;
     }
 
-    // (2026-12-04, Discord Jaymz) the enemy on a Behind / TA partner member: it stands still within reach (no usual melee
+    // (2026-12-04, Discord Jaymz) the enemy on a Behind / TA partner / Behind the tank member: it stands still within reach (no usual melee
     // closing, no declump), and takes its spot again once the hate moves on (squad_position.h HoldsWhileHated)
     const float reach = [&]
     {

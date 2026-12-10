@@ -81,7 +81,7 @@ auto CampSpot(CBattleEntity* PBody, const position_t& camp) -> position_t;
 
 // The chosen position (!squad position, squad_position.h) of PBody fighting PTarget for PMaster's party. melee: PBody fights next
 // to the monster (else at `radius`, a caster or ranged member). The peers are every companion of the party, so a squad mate and a
-// bot set to Behind take different arc spots, one TA partner spot is shared, and With you counts both kinds. A bot says whether
+// bot set to Behind take different arc spots, one TA partner spot is shared, and With you and Behind the tank count both kinds. A bot says whether
 // it fights in melee through its local var SQUAD_POS_RANGED (written by the SquadPositionSpot binding).
 struct Chosen
 {

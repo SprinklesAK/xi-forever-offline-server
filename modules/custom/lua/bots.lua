@@ -110,9 +110,9 @@ local function thiefMove(bot, spot)
     end
 end
 
--- (2026-12-09, unification phase 4c) !squad position <bot> behind | ta | withyou: the spot the party's spacing service gives it
--- (SquadPositionSpot, the squad mates' own choice: the arc behind the monster and the TA partner spot are shared with the mates,
--- With you counts both kinds). True while it has such a spot (it walks there once more than the spot's slack away); false: its
+-- (2026-12-09, unification phase 4c) !squad position <bot> behind | ta | withyou | tank: the spot the party's spacing service gives
+-- it (SquadPositionSpot, the squad mates' own choice: the arc behind the monster and the TA partner spot are shared with the mates,
+-- With you and Behind the tank count both kinds). True while it has such a spot (it walks there once more than the spot's slack away); false: its
 -- usual place (no choice, the monster is on it, another monster, the tank out of a heal's reach). dist: a caster's distance.
 local function positionTurn(bot, leader, target, melee, dist)
     if leader == nil or target == nil or not target:isAlive() then
@@ -1690,6 +1690,11 @@ think = function(bot, token)
                     if not positionTurn(bot, leader, target, true) then
                         BotFollow(id, leader, 2.5)
                     end
+                elseif
+                    bot:getLocalVar('SQUAD_POSITION') == 4 and bot:getGambitsEnabled() and positionTurn(bot, leader, target, true)
+                then
+                    -- (2026-12-10, Discord Frost; the owner: bots too) !squad position <bot> tank: at the tank's side, so the monster
+                    -- does not turn for it; the squad mates' spot (squad_spacing.cpp ChosenSpot, Behind the tank fans out over both kinds)
                 elseif
                     not xi.bots.thiefTurn(bot, target, leader) and not xi.bots.flankTurn(bot, target, MELEE_STOP)
                 then

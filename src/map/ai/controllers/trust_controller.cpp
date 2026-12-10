@@ -1346,7 +1346,8 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
 auto CTrustController::UsesPosition() const -> bool
 {
     const auto mode = POwner->GetLocalVar("SQUAD_POSITION");
-    return mode == squad::position::Behind || mode == squad::position::TaPartner || mode == squad::position::WithYou;
+    return mode == squad::position::Behind || mode == squad::position::TaPartner || mode == squad::position::WithYou ||
+           mode == squad::position::BehindTank;
 }
 
 // FFXI Offline squad: the position the player chose for this mate (!squad position, squad_position.h). Returns true
@@ -1532,12 +1533,30 @@ void CTrustController::PathOutToDistance(const CBattleEntity* PTarget, const flo
             POwner->PAI->PathFind->Clear();
         }
         FaceTarget(PTarget->entityId());
-        m_InTransit = false;
+        m_InTransit        = false;
+        m_LastAttackedTime = m_Tick; // (2026-12-10) see HoldsAfterHate below
         return;
     }
 
     const float currentDistanceToTarget = distance(POwner->loc.p, PTarget->loc.p);
     position_t  target_position         = POwner->loc.p;
+
+    // XI: Forever Offline (2026-12-10, Discord Jaymz: "they draw agro they run away from the mob") a squad mate that was just
+    // attacked keeps its place: hate that goes back and forth between the tank and this mate no longer sends it 15-20 yalms
+    // straight back each time the monster looks away for a moment (squad_position.h HoldsAfterHate; six quiet seconds).
+    if (POwner->GetLocalVar("SQUAD_ID") != 0 &&
+        squad::position::HoldsAfterHate(m_LastAttackedTime != timer::time_point{},
+                                        std::chrono::duration_cast<std::chrono::milliseconds>(m_Tick - m_LastAttackedTime).count(),
+                                        currentDistanceToTarget, amount, 4.0f))
+    {
+        if (POwner->PAI->PathFind->IsFollowingPath())
+        {
+            POwner->PAI->PathFind->Clear();
+        }
+        FaceTarget(PTarget->entityId());
+        m_InTransit = false;
+        return;
+    }
 
     if (GetTopEnmity() == POwner)
     {
