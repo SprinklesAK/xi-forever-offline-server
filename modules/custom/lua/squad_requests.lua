@@ -1287,6 +1287,12 @@ local function tryList(req, unit, list)
     local recastLeft = rawget(_G, 'SquadSpellRecastLeft')
     for _, mate in ipairs(list) do
         local mateWorst, mateTier = 'unknown', nil
+        -- (a character's cast is cut short when it moves: a bot stands still for a request's cast, as the bots' runner had it; its
+        -- brain walks it on afterwards. A squad mate is not interrupted by moving)
+        if R.isBot(mate) and type(rawget(_G, 'BotStop')) == 'function' then
+            BotStop(mate:getID())
+        end
+
         for _, tier in ipairs(unit.tiers) do
             -- (v0.3.3, G11) a bot's Teleport costs what the shout would have (bots.lua xi.bots.requestFee: it says so when you lack it)
             if
