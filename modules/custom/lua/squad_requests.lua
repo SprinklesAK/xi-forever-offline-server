@@ -991,7 +991,10 @@ R.MAX_UNITS = 12 -- most casts of one request
 -- recast (interrupted, refused at its start) is tried again; a spell still on a short recast is waited for, a long one (Stoneskin's)
 -- is answered "not ready" at once, so it never holds a request up; the request gives up after R.MAX_STEPS seconds
 R.CAST_TRIES = 3
-R.RECAST_WAIT = 8
+-- (A/B on soak U, 2026-12-10: "shellra" asked 10-15 s before the bot's own Shellra recast ended was answered "not ready" and the
+-- party kept the one it had; the bots' runner waited an area spell's recast out) 16 s: an area buff's recast is waited for, a
+-- Stoneskin's 25 s and more is still answered at once
+R.RECAST_WAIT = 16
 R.MAX_STEPS = 150
 -- (2026-12-09, unification phase 5a, live: "protect all" then "shell all" at once) the request each member is casting for, so a
 -- later request waits its turn behind an earlier one (the bots' runner kept one line per bot) without giving up as "busy"
@@ -1586,8 +1589,8 @@ local function step(req)
                     req.acked, unit.ackOnLand = true, true
                 end
             elseif result == 'busy' then
-                -- (waiting behind another request is no stall: R.MAX_STEPS bounds it)
-                busyWait = busyWait or a ~= 'turn'
+                -- (waiting behind another request, or for a recast, is no stall: R.MAX_STEPS and R.RECAST_WAIT bound them)
+                busyWait = busyWait or (a ~= 'turn' and a ~= 'recast')
                 if a == 'recast' then
                     unit.recastWaits = (unit.recastWaits or 0) + 1
                 end
