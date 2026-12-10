@@ -198,6 +198,8 @@ R.LINES.deferfail = {
 R.LINES.whichtele = {
     'Which teleport? Holla, Dem, Mea, Yhoat, Altep or Vahzl.',
 }
+-- (squad_cast_approach.h Why, for the log line of a request part that was not done: finish)
+R.DEFER_WHY = { [1] = 'range', [2] = 'timeout', [3] = 'combat', [4] = 'target', [5] = 'notready', [6] = 'busy' }
 R.WHY_TEXT = { [1] = 'I could not get close enough', [2] = 'I could not get there in time', [3] = 'a fight started',
                [4] = 'the target changed (gone, up again, or in another area)', [5] = 'not enough MP, or it is still recasting',
                [6] = 'I was busy with something else when I got there' }
@@ -1099,6 +1101,28 @@ local function finish(req)
     end
 
     req.finished = true
+    -- (2026-12-09, unification phase 5a) one log line for each part of a request that was not done: who, on whom, which tier and
+    -- why (busy, recast, mp, far, refused, notarget, unknown, interrupted, notlanded, range, timeout, combat, target, fee); never the
+    -- chat line itself
+    for _, unit in ipairs(req.units) do
+        if unit.state == 'failed' or unit.state == 'lost' then
+            local why = tostring(unit.why)
+            local okL, left = pcall(rawget(_G, 'SquadSpellRecastLeft'), unit.mate, unit.id)
+            if why == 'notready' and okL and left > 0 then
+                why = string.format('recast %d s', left)
+            elseif why == 'notready' then
+                why = 'mp'
+            end
+
+            local okN, names = pcall(function()
+                return { tostring(unit.mate and unit.mate:getName() or '-'), tostring(unit.target:getName()) }
+            end)
+
+            print(string.format('[squad_requests] not done: %s by %s on %s (%s, %d tries)', tostring(unit.spellName),
+                okN and names[1] or '?', okN and names[2] or '?', why, unit.tries or 0))
+        end
+    end
+
     for id, member in pairs(req.held or {}) do
         if R.working[id] == req then
             R.working[id] = nil
@@ -1447,7 +1471,11 @@ local function checkCast(req, unit)
         return true
     end
 
-    unit.state = 'lost'
+    unit.state, unit.why = 'lost', 'interrupted'
+    if completed then
+        unit.why = 'notlanded'
+    end
+
     R.release(req.player, unit.id, unit.target)
     R.claimTarget(unit.target, unit.id, mate, 0)
     say(req.player, mate, 'failed', { spell = pretty(unit.spellName) })
@@ -1489,7 +1517,11 @@ local function checkDeferred(req, unit)
         return false
     end
 
-    unit.state = 'lost'
+    unit.state, unit.why = 'lost', R.DEFER_WHY[why] or 'deferred'
+    if text == 'it took too long' then
+        unit.why = 'timeout'
+    end
+
     R.release(req.player, unit.id, unit.target)
     R.claimTarget(unit.target, unit.id, mate, 0)
     say(req.player, mate, 'deferfail', { spell = pretty(unit.spellName), why = text })
@@ -1560,7 +1592,7 @@ local function step(req)
                     unit.recastWaits = (unit.recastWaits or 0) + 1
                 end
             elseif result == 'lost' then
-                unit.state = 'lost'
+                unit.state, unit.why, unit.mate = 'lost', 'fee', a
             else
                 unit.state, unit.why, unit.mate = 'failed', a, b
                 unit.spellName = tierName or unit.spellName
@@ -1586,7 +1618,9 @@ local function step(req)
     for _, unit in ipairs(req.units) do
         local giveUp = req.steps >= R.MAX_STEPS or (unit.state == 'pending' and req.retries >= R.BUSY_RETRIES)
         local working = unit.state == 'pending' or unit.state == 'casting' or unit.state == 'deferred'
-        if giveUp and working then
+        if giveUp and working and req.steps >= R.MAX_STEPS then
+            unit.state, unit.why = 'failed', 'timeout'
+        elseif giveUp and working then
             unit.state, unit.why = 'failed', 'busy'
         elseif unit.state == 'casting' or unit.state == 'deferred' then
             active = true
