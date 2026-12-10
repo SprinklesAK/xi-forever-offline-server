@@ -990,7 +990,10 @@ R.MAX_UNITS = 12 -- most casts of one request
 -- is answered "not ready" at once, so it never holds a request up; the request gives up after R.MAX_STEPS seconds
 R.CAST_TRIES = 3
 R.RECAST_WAIT = 8
-R.MAX_STEPS = 90
+R.MAX_STEPS = 150
+-- (2026-12-09, unification phase 5a, live: "protect all" then "shell all" at once) the request each member is casting for, so a
+-- later request waits its turn behind an earlier one (the bots' runner kept one line per bot) without giving up as "busy"
+R.working = R.working or {} -- [member id] = req
 R.MAGIC_CASTING = 30 -- (xi.action.category.MAGIC_CASTING: what getCurrentAction answers while a spell is cast)
 
 -- (2026-11-28, Discord: "my request waits while the rules keep acting") a mate that is busy when your request comes pauses its
@@ -1096,7 +1099,11 @@ local function finish(req)
     end
 
     req.finished = true
-    for _, member in pairs(req.held or {}) do
+    for id, member in pairs(req.held or {}) do
+        if R.working[id] == req then
+            R.working[id] = nil
+        end
+
         R.releaseRules(member)
     end
 
@@ -1276,7 +1283,7 @@ end
 -- the members of `list` in order, every tier best first: 'cast' (and who, which tier, how: nil cast now, 'approach' / 'stepin' later),
 -- 'busy' (and 'recast' when it waits for a short recast), 'lost' (a bot already said why not), or 'failed' (and why, who, which tier)
 local function tryList(req, unit, list)
-    local sawBusy, sawRecast, worst, worstMate, worstTier = false, nil, 'unknown', nil, nil
+    local sawBusy, sawRecast, inTurn, worst, worstMate, worstTier = false, nil, false, 'unknown', nil, nil
     local recastLeft = rawget(_G, 'SquadSpellRecastLeft')
     for _, mate in ipairs(list) do
         local mateWorst, mateTier = 'unknown', nil
@@ -1313,6 +1320,9 @@ local function tryList(req, unit, list)
                 break
             elseif result == 'busy' then
                 sawBusy = true
+                -- (casting for another request: this one waits its turn)
+                local other = R.working[idOf(mate)]
+                inTurn = inTurn or (other ~= nil and other ~= req and not other.finished)
                 R.holdRules(mate)
                 break -- she is casting: no other tier changes that
             elseif result == 'notarget' or result == 'refused' then
@@ -1345,7 +1355,9 @@ local function tryList(req, unit, list)
         end
     end
 
-    if sawBusy then
+    if sawBusy and inTurn then
+        return 'busy', 'turn'
+    elseif sawBusy then
         return 'busy'
     elseif sawRecast ~= nil then
         R.holdRules(sawRecast)
@@ -1536,7 +1548,8 @@ local function step(req)
                     req.acked, unit.ackOnLand = true, true
                 end
             elseif result == 'busy' then
-                busyWait = true
+                -- (waiting behind another request is no stall: R.MAX_STEPS bounds it)
+                busyWait = busyWait or a ~= 'turn'
                 if a == 'recast' then
                     unit.recastWaits = (unit.recastWaits or 0) + 1
                 end
@@ -1554,7 +1567,11 @@ local function step(req)
 
     req.steps = req.steps + 1
     if progressed then
+        -- (a recast waited out while the same caster casts the other parts counts from the last cast, as a busy wait does)
         req.retries = 0
+        for _, unit in ipairs(req.units) do
+            unit.recastWaits = 0
+        end
     elseif busyWait then
         req.retries = req.retries + 1
     end
@@ -1569,6 +1586,7 @@ local function step(req)
             active = true
             R.holdRules(unit.mate)
             req.held[idOf(unit.mate)] = unit.mate
+            R.working[idOf(unit.mate)] = req
             if not unit.noClaim then
                 R.claimTarget(unit.target, unit.id, unit.mate, now() + R.HOLD_SECS + 1)
             end

@@ -483,6 +483,15 @@ end
 
 check(covered[player] and covered[momo] and covered[kaya] and covered[belan], '"protect all" from 35 yalms: everyone, not one Protect on you')
 
+-- (2026-12-09, live matrix: "protect all" then "shell all" at once) a request asked while the bot casts for another waits its turn,
+-- it does not give up as busy
+reset()
+spellRequest(player, 'belan protect all')
+spellRequest(player, 'belan haste all')
+pump()
+check(castsOf(S.PROTECT) == 4 and castsOf(S.HASTE) == 4, string.format('two group requests to one bot back to back: both done (%d Protect, %d Haste)',
+    castsOf(S.PROTECT), castsOf(S.HASTE)))
+
 reset()
 player.charVars.SQREQ_OFF = 1
 momo.alive = false
