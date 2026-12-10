@@ -406,6 +406,62 @@ public:
         return battleutils::PlaysBySquadRules(m_PChar);
     }
 
+    // XI: Forever Offline (2026-12-09, unification phase 5a) a party chat request (squad.cpp trySquadCast / trySquadAbility), the
+    // same executor as a squad mate's: a bot seated to rest stands up for it, as for a "Wake to act" rule
+    auto RequestCast(const EntityId target, const SpellID spellid) -> bool override
+    {
+        const bool waking = m_Waking;
+        m_Waking          = true;
+        const bool ok     = Cast(target, spellid);
+        m_Waking          = waking;
+        return ok;
+    }
+
+    auto RequestAbility(const EntityId target, const uint16 abilityid) -> bool override
+    {
+        const bool waking = m_Waking;
+        m_Waking          = true;
+        const bool ok     = Ability(target, abilityid);
+        m_Waking          = waking;
+        return ok;
+    }
+
+    auto ReadyForRequest() const -> bool override
+    {
+        if (Seated())
+        {
+            return !m_PChar->isDead() && !m_PChar->StatusEffectContainer->HasPreventActionEffect() && m_PController->canAct() &&
+                   m_PChar->PAI->CanChangeState();
+        }
+
+        return MayAct() && m_PChar->PAI->CanChangeState();
+    }
+
+    // (a seated bot stands up for the walk; bots.lua walks it while GAMBIT_APPROACH is set, ApproachTick)
+    auto StartApproach(const EntityId target, const SpellID spellid) -> bool override
+    {
+        if (!m_Approach.Start(m_PChar, target, spellid, timer::now()))
+        {
+            return false;
+        }
+
+        const bool waking = m_Waking;
+        m_Waking          = true;
+        StandUpIfWaking();
+        m_Waking = waking;
+        return true;
+    }
+
+    auto Approaching() const -> bool override
+    {
+        return m_Approach.Waiting();
+    }
+
+    auto SteppingIn() const -> bool override
+    {
+        return m_StepIn.Waiting();
+    }
+
     void BeginTick(gambits::CGambitsContainer& container) override
     {
         m_PMaster = FindMaster();
@@ -473,10 +529,56 @@ public:
         m_StepIn.Tick(m_PChar, m_PMaster, timer::now(), moves);
     }
 
-    // a party request holds the rules: the step-in waiting for one of them is given up
+    // a party request holds the rules: the step-in waiting for one of them is given up; never the step-in of the request's own
+    // area spell (squad.cpp trySquadCast reported it waiting: SQUAD_DEFER_*)
     void StepInDrop()
     {
+        const bool forRequest = m_StepIn.Waiting() && m_PChar->GetLocalVar("GAMBIT_STEPIN") == m_PChar->GetLocalVar(squad::castapproach::VarSpell) &&
+                                m_PChar->GetLocalVar(squad::castapproach::VarState) == static_cast<uint32>(squad::castapproach::State::Waiting);
+        if (forRequest)
+        {
+            StepInTick();
+            return;
+        }
+
         m_StepIn.Clear(m_PChar);
+    }
+
+    // XI: Forever Offline (2026-12-09, unification phase 5a) every controller tick: the walk in to a party chat request's target out
+    // of reach goes on with gambits::stepin::Approach, the squad mates' own state machine. The walk itself is bots.lua's
+    // (xi.bots.approach reads GAMBIT_APPROACH: the target's id, GAMBIT_APPROACH_STOP: yalms * 10 to stop at). true while it walks
+    // (the rules wait, as a squad mate's roam tick does)
+    auto ApproachTick() -> bool
+    {
+        if (!m_Approach.Waiting())
+        {
+            return false;
+        }
+
+        gambits::stepin::ApproachMoves moves;
+        moves.walkTo = [this](CBattleEntity* PTarget, const float stopAt)
+        {
+            m_PChar->SetLocalVar("GAMBIT_APPROACH", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_APPROACH_STOP", static_cast<uint32>(stopAt * 10.0f));
+            m_PChar->SetLocalVar("GAMBIT_APPROACH_AT", static_cast<uint32>(std::time(nullptr)));
+        };
+        moves.stand = [this]()
+        {
+            m_PChar->SetLocalVar("GAMBIT_APPROACH", 0);
+        };
+        moves.canMove = [this]()
+        {
+            return !Seated();
+        };
+        moves.ready = [this](const SpellID spellid)
+        {
+            return m_Spells.GetAvailable(spellid).has_value();
+        };
+        moves.cast = [this](const EntityId target, const SpellID spellid)
+        {
+            return RequestCast(target, spellid);
+        };
+        return m_Approach.Tick(m_PChar, m_PMaster, timer::now(), moves);
     }
 
     // the wake pass runs (CGambitCharController::Tick, resting): resting does not stop an action, and one that passes every check
@@ -652,6 +754,7 @@ private:
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
     bool                                                               m_Waking{ false };
     gambits::stepin::Walker                                            m_StepIn; // (an area spell waiting for the step-in)
+    gambits::stepin::Approach                                          m_Approach; // (a party chat request's walk in to its target)
     timer::time_point                                                  m_RefreshedAt{};
     std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
 };
@@ -677,6 +780,12 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     }
 
     m_Gambits->BeginHostTick();
+
+    // (a party chat request's walk in to its target: the rules wait meanwhile, as a squad mate's)
+    if (static_cast<CharHost*>(m_Host)->ApproachTick())
+    {
+        co_return;
+    }
 
     // resting: only the "Wake to act" rules run, as for a resting squad mate; one that acts stands it up for that action.
     // Their enemy is the fight's monster (the engine's wake pass: its player's, else its camp's focus, else the nearest one

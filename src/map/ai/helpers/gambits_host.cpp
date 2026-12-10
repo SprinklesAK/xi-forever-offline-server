@@ -157,6 +157,37 @@ public:
         return m_PTrust->GetLocalVar("SQUAD_ID") != 0 && m_PTrust->GetLocalVar("SQUAD_REST_FIGHT_ON") != 0;
     }
 
+    // (2026-12-09, unification phase 5a) a party chat request: the controller's own cast and ability, as before
+    auto RequestCast(const EntityId target, const SpellID spellid) -> bool override
+    {
+        return Cast(target, spellid);
+    }
+
+    auto RequestAbility(const EntityId target, const uint16 abilityid) -> bool override
+    {
+        return Ability(target, abilityid);
+    }
+
+    auto ReadyForRequest() const -> bool override
+    {
+        return true; // (what holds a squad mate is its AI state: squad.cpp trySquadCast reads it)
+    }
+
+    auto StartApproach(const EntityId target, const SpellID spellid) -> bool override
+    {
+        return Controller()->StartApproach(target, spellid);
+    }
+
+    auto Approaching() const -> bool override
+    {
+        return Controller()->IsApproaching();
+    }
+
+    auto SteppingIn() const -> bool override
+    {
+        return Controller()->IsSteppingIn();
+    }
+
 private:
     // (looked up on each call, as the engine did: the container is made inside the controller's constructor)
     auto Controller() const -> CTrustController*
@@ -272,6 +303,22 @@ auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*
     }
 
     return nullptr;
+}
+
+auto RequestHostOf(CBattleEntity* PMember) -> IGambitsHost*
+{
+    if (PMember == nullptr || !battleutils::PlaysBySquadRules(PMember))
+    {
+        return nullptr;
+    }
+
+    auto* PContainer = ContainerOf(PMember);
+    if (PContainer == nullptr)
+    {
+        return nullptr;
+    }
+
+    return PContainer->Host();
 }
 
 } // namespace gambits

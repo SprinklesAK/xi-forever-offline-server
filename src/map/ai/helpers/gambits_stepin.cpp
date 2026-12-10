@@ -99,18 +99,12 @@ void Gather(CBattleEntity* PLeader, const int seconds)
     PLeader->SetLocalVar("SQUAD_GATHER", static_cast<uint32>(earth_time::timestamp() + seconds));
 }
 
-namespace
-{
-
-// the outcome for a party chat request waiting on it (squad_requests.lua polls these; CTrustController::DeferResult)
 void Report(CBattleEntity* POwner, const SpellID spellid, const squad::castapproach::State state, const squad::castapproach::Why why)
 {
     POwner->SetLocalVar(squad::castapproach::VarSpell, static_cast<uint32>(spellid));
     POwner->SetLocalVar(squad::castapproach::VarState, static_cast<uint8>(state));
     POwner->SetLocalVar(squad::castapproach::VarWhy, static_cast<uint8>(why));
 }
-
-} // namespace
 
 auto Walker::Radius(const CBattleEntity* POwner, const CCharEntity* PLeader, const CSpell* PSpell, const CBattleEntity* PTarget) -> float
 {
@@ -265,6 +259,91 @@ void Walker::Clear(CBattleEntity* POwner)
         m_Spell = SpellID::None;
         POwner->SetLocalVar("GAMBIT_STEPIN", 0);
     }
+}
+
+auto Approach::Start(CBattleEntity* POwner, const EntityId& target, const SpellID spellid, const timer::time_point now) -> bool
+{
+    if (m_Spell != SpellID::None)
+    {
+        return false;
+    }
+
+    m_Spell  = spellid;
+    m_Target = target;
+    m_Since  = now;
+    Report(POwner, spellid, squad::castapproach::State::Waiting, squad::castapproach::Why::None);
+    return true;
+}
+
+auto Approach::Tick(CBattleEntity* POwner, const CCharEntity* PLeader, const timer::time_point now, const ApproachMoves& moves) -> bool
+{
+    namespace ca = squad::castapproach;
+    if (m_Spell == SpellID::None)
+    {
+        return false;
+    }
+
+    const SpellID spellid = m_Spell;
+    CSpell*       PSpell  = spell::GetSpell(spellid);
+    auto*         PTarget = m_Target.resolve<CBattleEntity>();
+    const bool    forDead = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
+
+    ca::StepFacts facts;
+    facts.targetOk   = PSpell != nullptr && PTarget != nullptr && !POwner->isDead() && PTarget->getZone() == POwner->getZone() &&
+                     PTarget->isDead() == forDead;
+    facts.fighting   = POwner->PAI->IsEngaged() || (PLeader != nullptr && PLeader->PAI->IsEngaged());
+    facts.spellReady = facts.targetOk && moves.ready(spellid);
+    facts.canMove    = POwner->GetSpeed() > 0 && moves.canMove();
+    facts.elapsedSec = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - m_Since).count());
+    if (facts.targetOk)
+    {
+        facts.dist = distance(POwner->loc.p, PTarget->loc.p);
+        // (2026-12-05) the squad range the cast is checked with (gambits_reach.h SquadSpellRange), so it walks no further than needed
+        facts.reach = ca::Reach(reach::SquadSpellRange(PSpell->getRange()), PTarget->modelHitboxSize, POwner->modelHitboxSize);
+    }
+
+    const auto next = ca::Next(facts);
+    if (next.step == ca::Step::Walk)
+    {
+        moves.walkTo(PTarget, std::max(1.0f, facts.reach - 2.0f));
+        return true;
+    }
+
+    m_Spell = SpellID::None;
+    m_Target.clean();
+    moves.stand();
+    if (next.step == ca::Step::Cast)
+    {
+        const bool started = moves.cast(PTarget->entityId(), spellid);
+        const auto state   = [&]
+        {
+            if (started)
+            {
+                return ca::State::Cast;
+            }
+
+            return ca::State::Failed;
+        }();
+        const auto why = [&]
+        {
+            if (started)
+            {
+                return ca::Why::None;
+            }
+
+            return ca::Why::Busy;
+        }();
+        Report(POwner, spellid, state, why);
+        return started;
+    }
+
+    Report(POwner, spellid, ca::State::Failed, next.why);
+    return false;
+}
+
+auto Approach::Waiting() const -> bool
+{
+    return m_Spell != SpellID::None;
 }
 
 } // namespace gambits::stepin

@@ -149,13 +149,11 @@ private:
     auto                    StepInTick() -> bool;
 
     // XI: Forever Offline (B9, 2026-11-27): a single-target spell asked for in party chat on someone out of its reach (a Raise
-    // on a body), out of a fight: the mate walks in and casts (squad_cast_approach.h). One at a time.
-    // (2026-12-09, unification phase 4b) not part of gambits::stepin::Walker: its goal is a target, not the leader, its rules
-    // are squad_cast_approach.h's, and a bot answers a chat request in bots.lua (the request runner walks it there itself)
-    SpellID           m_ApproachSpell = SpellID::None;
-    EntityId          m_ApproachTarget{};
-    timer::time_point m_ApproachSince;
-    auto ApproachTick() -> bool;
+    // on a body), out of a fight: the mate walks in and casts (squad_cast_approach.h). One at a time. (2026-12-09, unification
+    // phase 5a) the state machine is gambits::stepin::Approach, the same for a bot (gambit_char_controller.cpp); the walk is this
+    // mate's path finder
+    gambits::stepin::Approach m_Approach;
+    auto                      ApproachTick() -> bool;
 
 public:
     // true while an area spell waits for its caster to step in (a spell asked for in party chat counts as started)
@@ -168,9 +166,6 @@ public:
     auto StartApproach(const EntityId& target, SpellID spellid) -> bool;
     auto IsApproaching() const -> bool
     {
-        return m_ApproachSpell != SpellID::None;
+        return m_Approach.Waiting();
     }
-
-    // (B9 / B11) the outcome of a deferred chat cast, on this mate's local vars (squad_cast_approach.h Var*)
-    void DeferResult(SpellID spellid, uint8 state, uint8 why);
 };

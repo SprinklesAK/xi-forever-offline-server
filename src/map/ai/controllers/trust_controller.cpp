@@ -1836,64 +1836,19 @@ auto CTrustController::StepInTick() -> bool
     return m_StepIn.Tick(POwner, static_cast<CCharEntity*>(POwner->PMaster), m_Tick, moves);
 }
 
-// (B9 / B11) the outcome of a chat cast that did not start at once: the Lua side (squad_requests.lua) polls these
-void CTrustController::DeferResult(const SpellID spellid, const uint8 state, const uint8 why)
-{
-    POwner->SetLocalVar(squad::castapproach::VarSpell, static_cast<uint32>(spellid));
-    POwner->SetLocalVar(squad::castapproach::VarState, state);
-    POwner->SetLocalVar(squad::castapproach::VarWhy, why);
-}
-
 auto CTrustController::StartApproach(const EntityId& target, const SpellID spellid) -> bool
 {
-    if (m_ApproachSpell != SpellID::None)
-    {
-        return false;
-    }
-
-    m_ApproachSpell  = spellid;
-    m_ApproachTarget = target;
-    m_ApproachSince  = m_Tick;
-    DeferResult(spellid, static_cast<uint8>(squad::castapproach::State::Waiting), 0);
-    return true;
+    return m_Approach.Start(POwner, target, spellid, m_Tick);
 }
 
-// (B9) one roam tick of the walk toward a chat request's target; everything is checked again before the cast. true while
-// it walks (the rest of the roam tick waits).
+// (B9) one roam tick of the walk toward a chat request's target (gambits::stepin::Approach decides); true while it walks (the
+// rest of the roam tick waits)
 auto CTrustController::ApproachTick() -> bool
 {
-    namespace ca = squad::castapproach;
-    if (m_ApproachSpell == SpellID::None)
+    gambits::stepin::ApproachMoves moves;
+    moves.walkTo = [this](CBattleEntity* PTarget, const float stopAt)
     {
-        return false;
-    }
-
-    const SpellID spellid = m_ApproachSpell;
-    CSpell*       PSpell  = spell::GetSpell(spellid);
-    auto*         PTarget = m_ApproachTarget.resolve<CBattleEntity>();
-    auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
-    const bool    forDead = PSpell != nullptr && (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
-
-    ca::StepFacts facts;
-    facts.targetOk   = PSpell != nullptr && PTarget != nullptr && !POwner->isDead() && PTarget->getZone() == POwner->getZone() &&
-                     PTarget->isDead() == forDead;
-    facts.fighting   = POwner->PAI->IsEngaged() || (PMaster != nullptr && PMaster->PAI->IsEngaged());
-    facts.spellReady = facts.targetOk && static_cast<CTrustEntity*>(POwner)->SpellContainer->GetAvailable(spellid).has_value() &&
-                       !POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(spellid));
-    facts.canMove    = POwner->GetSpeed() > 0 && POwner->PAI->CanFollowPath();
-    facts.elapsedSec = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(m_Tick - m_ApproachSince).count());
-    if (facts.targetOk)
-    {
-        facts.dist  = distance(POwner->loc.p, PTarget->loc.p);
-        // (2026-12-05) the squad range the cast is checked with (gambits_reach.h SquadSpellRange), so it walks no further than needed
-        facts.reach = ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange()), PTarget->modelHitboxSize, POwner->modelHitboxSize);
-    }
-
-    const auto next = ca::Next(facts);
-    if (next.step == ca::Step::Walk)
-    {
-        if (!POwner->PAI->PathFind->IsFollowingPath() &&
-            !POwner->PAI->PathFind->PathAround(PTarget->loc.p, std::max(1.0f, facts.reach - 2.0f), PATHFLAG_RUN))
+        if (!POwner->PAI->PathFind->IsFollowingPath() && !POwner->PAI->PathFind->PathAround(PTarget->loc.p, stopAt, PATHFLAG_RUN))
         {
             POwner->PAI->PathFind->StepToOnMesh(PTarget->loc.p, true);
         }
@@ -1902,23 +1857,25 @@ auto CTrustController::ApproachTick() -> bool
         {
             POwner->PAI->PathFind->FollowPath(m_Tick);
         }
-
-        return true;
-    }
-
-    m_ApproachSpell = SpellID::None;
-    m_ApproachTarget.clean();
-    POwner->PAI->PathFind->Clear();
-    if (next.step == ca::Step::Cast)
+    };
+    moves.stand = [this]()
     {
-        const bool started = Cast(PTarget->entityId(), spellid);
-        DeferResult(spellid, static_cast<uint8>(started ? ca::State::Cast : ca::State::Failed),
-                    static_cast<uint8>(started ? ca::Why::None : ca::Why::Busy));
-        return started;
-    }
-
-    DeferResult(spellid, static_cast<uint8>(ca::State::Failed), static_cast<uint8>(next.why));
-    return false;
+        POwner->PAI->PathFind->Clear();
+    };
+    moves.canMove = [this]()
+    {
+        return POwner->PAI->CanFollowPath();
+    };
+    moves.ready = [this](const SpellID spellid)
+    {
+        return static_cast<CTrustEntity*>(POwner)->SpellContainer->GetAvailable(spellid).has_value() &&
+               !POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(spellid));
+    };
+    moves.cast = [this](const EntityId target, const SpellID spellid)
+    {
+        return Cast(target, spellid);
+    };
+    return m_Approach.Tick(POwner, static_cast<CCharEntity*>(POwner->PMaster), m_Tick, moves);
 }
 
 auto CTrustController::GetTopEnmity() const -> CBattleEntity*

@@ -471,6 +471,11 @@ public:
     {
         return m_Host->Spells();
     }
+    // XI: Forever Offline (2026-12-09, unification phase 5a) the owner's host, for a party chat request (gambits::RequestHostOf)
+    auto Host() const -> IGambitsHost*
+    {
+        return m_Host.get();
+    }
     // XI: Forever Offline (2026-12-03, Discord Kupo Nut): a mate resting in a fight is disengaged, so it has no battle target and a
     // "Wake to act" rule against the enemy (a nuke) never found one. The controller puts the fight's monster here for the wake pass.
     CBattleEntity* WakeTarget = nullptr;

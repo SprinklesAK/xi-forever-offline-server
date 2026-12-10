@@ -66,7 +66,10 @@
 #include "map/packets/basic.h"
 #include "map/packets/entity_update.h" // MODEL_EQUIPPED (squadRefreshLook)
 #include "map/ai/controllers/trust_controller.h"
+#include "map/ai/helpers/gambits_cast_policy.h"
 #include "map/ai/helpers/gambits_container.h"
+#include "map/ai/helpers/gambits_host.h"
+#include "map/ai/helpers/gambits_stepin.h"
 #include "map/ai/helpers/squad_cast_approach.h"
 #include "map/ai/helpers/squad_engage.h"
 #include "map/ai/helpers/squad_follow.h"
@@ -1386,6 +1389,24 @@ auto toSquadMate(CLuaBaseEntity* mate) -> CTrustEntity*
     return dynamic_cast<CTrustEntity*>(mate->GetBaseEntity());
 }
 
+// XI: Forever Offline (2026-12-09, unification phase 5a) a member a party chat request may ask: a squad mate, or a bot the gambit
+// engine runs (battleutils::PlaysBySquadRules); nullptr for anyone else, and for a member that is knocked out
+auto toRequestMember(CLuaBaseEntity* member) -> CBattleEntity*
+{
+    if (member == nullptr)
+    {
+        return nullptr;
+    }
+
+    auto* PMember = dynamic_cast<CBattleEntity*>(member->GetBaseEntity());
+    if (PMember == nullptr || PMember->isDead() || !battleutils::PlaysBySquadRules(PMember))
+    {
+        return nullptr;
+    }
+
+    return PMember;
+}
+
 // (unified gambits, behaviour library) the body of a member the squad's pet code acts on: a squad mate (a trust), or a
 // character: a bot player of your party or you with !gambits on. The squad's Summoner, pet command and Puppetmaster code
 // (squad_summoner.lua, squad_pet_rule.lua, squad_puppet.lua) runs for all of them through the helpers below.
@@ -1676,12 +1697,53 @@ auto spellResultName(const SpellCastResult result) -> const char*
     }
 }
 
-// Asks one squad mate to cast a spell: beneficial spells go on the player (or on the party member named in the chat,
-// e.g. "Kasumi cure Momo"), attack and debuff spells on their enemy
-auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellId, CBattleEntity* PNamed = nullptr) -> SpellCastResult
+// XI: Forever Offline (2026-12-09, unification phase 5a) the monster a party chat request for the enemy goes on, a spell or an
+// ability, for a squad mate and a bot alike: your battle target, else the member's, else the monster you have targeted (the game's
+// <t>: 2026-11-21, sparkiie: "/p sleepga ii" did nothing before a fight), if it is a monster in this area that is alive
+auto requestFoe(CCharEntity* PChar, CBattleEntity* PMember) -> CBattleEntity*
 {
-    CSpell* PSpell = spell::GetSpell(spellId);
-    if (PSpell == nullptr || !spell::CanUseSpell(PTrust, PSpell))
+    if (CBattleEntity* PTarget = PChar->GetBattleTarget(); PTarget != nullptr)
+    {
+        return PTarget;
+    }
+
+    if (CBattleEntity* PTarget = PMember->GetBattleTarget(); PTarget != nullptr)
+    {
+        return PTarget;
+    }
+
+    if (PChar->m_TargID == 0)
+    {
+        return nullptr;
+    }
+
+    auto* PSeen = dynamic_cast<CBattleEntity*>(PChar->GetEntity(PChar->m_TargID, TYPE_MOB));
+    if (PSeen != nullptr && PSeen->objtype == TYPE_MOB && !PSeen->isDead())
+    {
+        return PSeen;
+    }
+
+    return nullptr;
+}
+
+// Asks one member to cast a spell: beneficial spells go on the player (or on the party member named in the chat, e.g. "Kasumi
+// cure Momo"), attack and debuff spells on their enemy. (2026-12-09, unification phase 5a) one executor for every member that
+// plays by the squad's rules, a squad mate or a bot the engine runs, through its engine's host (gambits::RequestHostOf): the
+// cast, the walk in (gambits::stepin::Approach) and the step-in are the host's; a bot's party chat requests no longer have a
+// runner of their own in bots.lua
+auto trySquadCast(CCharEntity* PChar, CBattleEntity* PMember, const SpellID spellId, CBattleEntity* PNamed = nullptr) -> SpellCastResult
+{
+    auto* host = gambits::RequestHostOf(PMember);
+    if (host == nullptr)
+    {
+        return SpellCastResult::Busy;
+    }
+
+    // (a character knows a spell by its scroll, a squad mate by its job and level, as before)
+    CSpell*    PSpell = spell::GetSpell(spellId);
+    const bool known  = PSpell != nullptr && spell::CanUseSpell(PMember, PSpell) &&
+                       (PMember->objtype != TYPE_PC || charutils::hasSpell(static_cast<CCharEntity*>(PMember), static_cast<uint16>(spellId)));
+    if (!known)
     {
         return SpellCastResult::Unknown;
     }
@@ -1689,28 +1751,13 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     CBattleEntity* PTarget = nullptr;
     if (PSpell->canTargetEnemy())
     {
-        PTarget = PChar->GetBattleTarget();
-        if (PTarget == nullptr)
-        {
-            PTarget = PTrust->GetBattleTarget();
-        }
-
-        // (2026-11-21, sparkiie: "/p sleepga ii" did nothing before a fight) nobody engaged yet: the monster you have
-        // targeted (the one the game's own <t> means), if it is a monster in this area
-        if (PTarget == nullptr && PChar->m_TargID != 0)
-        {
-            auto* PSeen = dynamic_cast<CBattleEntity*>(PChar->GetEntity(PChar->m_TargID, TYPE_MOB));
-            if (PSeen != nullptr && PSeen->objtype == TYPE_MOB && !PSeen->isDead())
-            {
-                PTarget = PSeen;
-            }
-        }
+        PTarget = requestFoe(PChar, PMember);
     }
     else if (PNamed != nullptr)
     {
         // someone else than the caster needs a spell that may go on party members (not a self-only spell like Utsusemi)
         const bool partySpell = (PSpell->getValidTarget() & (xi::TargetType::PlayerParty | xi::TargetType::PlayerAlliance | xi::TargetType::PlayerDead)) != xi::TargetType::None; // (Raise: dead only)
-        if (PNamed != PTrust && !partySpell)
+        if (PNamed != PMember && !partySpell)
         {
             return SpellCastResult::NoTarget;
         }
@@ -1725,12 +1772,12 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     // (2026-11-21, Tasou in co-op: "/p raise tasou" did nothing) a Raise goes on someone who is knocked out; every other
     // spell needs a target that is still standing
     const bool forTheDead = (PSpell->getValidTarget() & xi::TargetType::PlayerDead) != xi::TargetType::None;
-    if (PTarget == nullptr || PTarget->isDead() != forTheDead || PTarget->getZone() != PTrust->getZone())
+    if (PTarget == nullptr || PTarget->isDead() != forTheDead || PTarget->getZone() != PMember->getZone())
     {
         return SpellCastResult::NoTarget;
     }
 
-    if (!PTrust->SpellContainer->GetAvailable(spellId).has_value())
+    if (host->Spells() == nullptr || !host->Spells()->GetAvailable(spellId).has_value())
     {
         return SpellCastResult::NotReady; // not enough MP, or the spell is still recasting
     }
@@ -1741,32 +1788,26 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
     {
         if (const auto* PDeadChar = dynamic_cast<const CCharEntity*>(PTarget); PDeadChar != nullptr && (PDeadChar->m_hasRaise != 0 || PDeadChar->m_hasTractor != 0))
         {
-            PTrust->SetLocalVar("SQUAD_REFUSED_WHY", 1);
+            PMember->SetLocalVar("SQUAD_REFUSED_WHY", 1);
             return SpellCastResult::Refused;
         }
     }
 
-    auto* controller = dynamic_cast<CTrustController*>(PTrust->PAI->GetController());
-    if (controller == nullptr)
-    {
-        return SpellCastResult::Busy;
-    }
-
     // (B9, 2026-11-27) a single-target spell on someone else, out of its reach: before, the cast was refused at its start and
-    // the answer was "busy" for 12 s. Out of a fight the mate walks in (bounded, squad_cast_approach.h); otherwise "far",
-    // with the distance and the reach (tenths of a yalm) on the mate for the answer.
-    if (PTarget != PTrust && !PSpell->canTargetEnemy() && PSpell->getAOE() != SPELLAOE_RADIAL)
+    // the answer was "busy" for 12 s. Out of a fight the member walks in (bounded, squad_cast_approach.h); otherwise "far",
+    // with the distance and the reach (tenths of a yalm) on the member for the answer.
+    if (PTarget != PMember && !PSpell->canTargetEnemy() && PSpell->getAOE() != SPELLAOE_RADIAL)
     {
         namespace ca      = squad::castapproach;
-        const float dist  = distance(PTrust->loc.p, PTarget->loc.p);
-        const float reach = ca::Reach(PSpell->getRange(), PTarget->modelHitboxSize, PTrust->modelHitboxSize);
+        const float dist  = distance(PMember->loc.p, PTarget->loc.p);
+        const float reach = ca::Reach(PSpell->getRange(), PTarget->modelHitboxSize, PMember->modelHitboxSize);
         if (dist > reach)
         {
-            const bool fighting  = PTrust->PAI->IsEngaged() || PChar->PAI->IsEngaged();
-            const bool holdsCamp = PTrust->GetLocalVar("SQUAD_CAMP") != 0;
+            const bool fighting  = PMember->PAI->IsEngaged() || PChar->PAI->IsEngaged();
+            const bool holdsCamp = PMember->GetLocalVar("SQUAD_CAMP") != 0;
             const auto start     = ca::Decide(dist, reach, fighting, holdsCamp);
-            if (start == ca::Start::Approach && !controller->IsApproaching() && !PTrust->PAI->IsCurrentState<CMagicState>() &&
-                controller->StartApproach(PTarget->entityId(), spellId))
+            if (start == ca::Start::Approach && !host->Approaching() && !PMember->PAI->IsCurrentState<CMagicState>() &&
+                host->StartApproach(PTarget->entityId(), spellId))
             {
                 return SpellCastResult::Approach;
             }
@@ -1776,64 +1817,64 @@ auto trySquadCast(CCharEntity* PChar, CTrustEntity* PTrust, const SpellID spellI
                 return SpellCastResult::Busy; // (another walk-in or a cast under way: asked again in a second)
             }
 
-            PTrust->SetLocalVar("SQUAD_FAR_DIST", static_cast<uint32>(dist * 10.0f));
-            PTrust->SetLocalVar("SQUAD_FAR_REACH", static_cast<uint32>(reach * 10.0f));
+            PMember->SetLocalVar("SQUAD_FAR_DIST", static_cast<uint32>(dist * 10.0f));
+            PMember->SetLocalVar("SQUAD_FAR_REACH", static_cast<uint32>(reach * 10.0f));
             return SpellCastResult::Far;
         }
     }
 
-    if (controller->Cast(PTarget->entityId(), spellId))
+    if (host->RequestCast(PTarget->entityId(), spellId))
     {
         return SpellCastResult::Cast;
     }
 
     // (2026-11-22) an area spell that waits for its caster to step within reach of you is on its way: not "busy".
     // (B11) told apart from a cast that started, so the answer can wait for the outcome
-    if (controller->IsSteppingIn())
+    if (host->SteppingIn())
     {
-        controller->DeferResult(spellId, static_cast<uint8>(squad::castapproach::State::Waiting), 0);
+        gambits::stepin::Report(PMember, spellId, squad::castapproach::State::Waiting, squad::castapproach::Why::None);
         return SpellCastResult::StepIn;
     }
 
-    // (2026-11-28) "busy" only when something does hold the mate: an action under way (or asleep, stunned ...), or another mate
-    // casting (the buff and cure gate of CTrustController::Cast). Free to act and still refused: the target does not take the
-    // spell (SQUAD_REFUSED_WHY 0 = no reason known), answered once instead of "busy" for 12 s.
-    const auto* PState  = PTrust->PAI->GetCurrentState();
-    const bool  occupied = PState != nullptr && !PTrust->PAI->IsCurrentState<CAttackState>();
+    // (2026-11-28) "busy" only when something does hold the member: an action under way (or asleep, stunned ...; a character's
+    // lock after a spell), or another member casting (the buff and cure gate of the cast policy). Free to act and still refused:
+    // the target does not take the spell (SQUAD_REFUSED_WHY 0 = no reason known), answered once instead of "busy" for 12 s.
+    const auto* PState      = PMember->PAI->GetCurrentState();
+    const bool  occupied    = (PState != nullptr && !PMember->PAI->IsCurrentState<CAttackState>()) || !host->ReadyForRequest();
     bool        mateCasting = false;
     // clang-format off
-    PChar->ForPartyWithTrusts([&](const CBattleEntity* PMember)
+    PChar->ForPartyWithTrusts([&](const CBattleEntity* POther)
     {
-        mateCasting = mateCasting || (PMember != PTrust && PMember->objtype == TYPE_TRUST && PMember->PAI->IsCurrentState<CMagicState>());
+        mateCasting = mateCasting || (POther != PMember && gambits::castpolicy::IsCompanionCaster(POther) && POther->PAI->IsCurrentState<CMagicState>());
     });
     // clang-format on
     if (!occupied && !mateCasting)
     {
         // (2026-11-28, Rysan: "Liro raise Tyraravenlocke" on a fallen squad mate, "busy" every time) which of the cast's own
-        // checks refuses it, asked the same way CMagicState::init does, said by the mate and written to the server log:
+        // checks refuses it, asked the same way CMagicState::init does, said by the member and written to the server log:
         // SQUAD_REFUSED_WHY 2 = not a valid target for the spell, 3 = out of the spell's reach, 4 = the spell's script refuses
         // it (its message id in SQUAD_REFUSED_MSG), 0 = none of these (the state change itself was refused)
-        uint32 why = 0;
+        uint32 why       = 0;
         int32  scriptMsg = 0;
-        if (PTrust->PAI->TargetFind->getValidTarget(PTarget, PSpell->getValidTarget()) == nullptr)
+        if (PMember->PAI->TargetFind->getValidTarget(PTarget, PSpell->getValidTarget()) == nullptr)
         {
             why = 2;
         }
-        else if (distance(PTrust->loc.p, PTarget->loc.p) > PSpell->getRange() + PTarget->modelHitboxSize + PTrust->modelHitboxSize)
+        else if (distance(PMember->loc.p, PTarget->loc.p) > PSpell->getRange() + PTarget->modelHitboxSize + PMember->modelHitboxSize)
         {
             why = 3;
         }
-        else if (scriptMsg = luautils::OnMagicCastingCheck(PTrust, PTarget, PSpell); scriptMsg != 0)
+        else if (scriptMsg = luautils::OnMagicCastingCheck(PMember, PTarget, PSpell); scriptMsg != 0)
         {
             why = 4;
         }
 
-        PTrust->SetLocalVar("SQUAD_REFUSED_WHY", why);
-        PTrust->SetLocalVar("SQUAD_REFUSED_MSG", static_cast<uint32>(scriptMsg));
+        PMember->SetLocalVar("SQUAD_REFUSED_WHY", why);
+        PMember->SetLocalVar("SQUAD_REFUSED_MSG", static_cast<uint32>(scriptMsg));
         ShowInfo("[SQUAD] %s: %s on %s refused (why %u: 2 target, 3 reach, 4 script msg %d, 0 state; target dead %d, behaviour %u, %.1f yalms)",
-                 PTrust->getName().c_str(), PSpell->getName().c_str(), PTarget->getName().c_str(), why, scriptMsg, PTarget->isDead() ? 1 : 0,
+                 PMember->getName().c_str(), PSpell->getName().c_str(), PTarget->getName().c_str(), why, scriptMsg, PTarget->isDead() ? 1 : 0,
                  dynamic_cast<const CMobEntity*>(PTarget) != nullptr ? static_cast<unsigned>(static_cast<const CMobEntity*>(PTarget)->m_Behavior) : 0u,
-                 distance(PTrust->loc.p, PTarget->loc.p));
+                 distance(PMember->loc.p, PTarget->loc.p));
         return SpellCastResult::Refused;
     }
 
@@ -1942,10 +1983,33 @@ auto squadOwnerMerit(CLuaBaseEntity* player, const uint16 meritId) -> int32
     return static_cast<int32>(ownerMeritCount(PChar, meritId));
 }
 
-// Asks one squad mate to use a job ability: self abilities on themselves, enemy abilities on your enemy, the rest on you
-auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbility) -> SpellCastResult
+// Asks one member to use a job ability: self abilities on themselves, enemy abilities on your enemy, the rest on you.
+// (2026-12-09, unification phase 5a) a squad mate and a bot the engine runs alike, through its engine's host; the enemy is the
+// one a spell request aims at (requestFoe: your <t> too, before a fight)
+auto trySquadAbility(CCharEntity* PChar, CBattleEntity* PMember, CAbility* PAbility) -> SpellCastResult
 {
-    if (PAbility == nullptr || !ability::CanLearnAbility(PTrust, PAbility->getID()))
+    auto* host = gambits::RequestHostOf(PMember);
+    if (host == nullptr)
+    {
+        return SpellCastResult::Busy;
+    }
+
+    // (a character has it by its jobs and levels, a squad mate as a trust can learn it)
+    const bool known = [&]() -> bool
+    {
+        if (PAbility == nullptr)
+        {
+            return false;
+        }
+
+        if (auto* PCharMember = dynamic_cast<CCharEntity*>(PMember); PCharMember != nullptr)
+        {
+            return charutils::hasAbility(PCharMember, PAbility->getID()) != 0;
+        }
+
+        return ability::CanLearnAbility(PMember, PAbility->getID());
+    }();
+    if (!known)
     {
         return SpellCastResult::Unknown;
     }
@@ -1957,15 +2021,11 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
     CBattleEntity* PTarget = nullptr;
     if (valid & static_cast<uint16>(xi::TargetType::Enemy))
     {
-        PTarget = PChar->GetBattleTarget();
-        if (PTarget == nullptr)
-        {
-            PTarget = PTrust->GetBattleTarget();
-        }
+        PTarget = requestFoe(PChar, PMember);
     }
     else if (valid & static_cast<uint16>(xi::TargetType::Self))
     {
-        PTarget = PTrust;
+        PTarget = PMember;
     }
     else
     {
@@ -1978,31 +2038,30 @@ auto trySquadAbility(CCharEntity* PChar, CTrustEntity* PTrust, CAbility* PAbilit
     }
 
     // (squad audit N5) the ability's own recast and the player's shared recast group / charges
-    if (PTrust->IsAbilityOnRecast(PAbility))
+    if (host->IsAbilityOnRecast(PAbility))
     {
         return SpellCastResult::NotReady;
     }
 
-    auto* controller = dynamic_cast<CTrustController*>(PTrust->PAI->GetController());
-    if (controller == nullptr)
+    if (host->RequestAbility(PTarget->entityId(), PAbility->getID()))
     {
-        return SpellCastResult::Busy;
+        return SpellCastResult::Cast;
     }
 
-    return controller->Ability(PTarget->entityId(), PAbility->getID()) ? SpellCastResult::Cast : SpellCastResult::Busy;
+    return SpellCastResult::Busy;
 }
 
 // Lua: SquadUseAbility(player, mate, abilityId) -> result name (used to try again while the mate is busy)
 auto squadUseAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 abilityId) -> std::string
 {
-    auto* PChar  = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
-    auto* PTrust = toSquadMate(mate);
-    if (PChar == nullptr || PTrust == nullptr || PTrust->isDead())
+    auto* PChar   = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
+    auto* PMember = toRequestMember(mate);
+    if (PChar == nullptr || PMember == nullptr)
     {
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PMember, ability::GetAbility(abilityId)));
 }
 
 // (2026-11-23, Frost: "a way to know which spells they can even cast") the spells and job abilities a called mate can use
@@ -2133,33 +2192,34 @@ auto squadAbilityName(const uint16 abilityId) -> std::optional<std::string>
     return PAbility != nullptr ? std::optional<std::string>(PAbility->getName()) : std::nullopt;
 }
 
-// Lua: SquadTwoHourAbilityId(mate) -> the two-hour ability of the mate's main job | nil
+// Lua: SquadTwoHourAbilityId(member) -> the two-hour ability of the member's main job | nil (a squad mate or a bot)
 auto squadTwoHourAbilityId(CLuaBaseEntity* mate) -> std::optional<uint16>
 {
-    auto* PTrust = toSquadMate(mate);
-    if (PTrust == nullptr)
+    auto* PMember = mate != nullptr ? dynamic_cast<CBattleEntity*>(mate->GetBaseEntity()) : nullptr;
+    if (PMember == nullptr)
     {
         return std::nullopt;
     }
 
-    CAbility* PAbility = ability::GetTwoHourAbility(PTrust->GetMJob());
+    CAbility* PAbility = ability::GetTwoHourAbility(PMember->GetMJob());
     return PAbility != nullptr ? std::optional<uint16>(PAbility->getID()) : std::nullopt;
 }
 
-// Lua: SquadCastSpell(player, mate, spellId, target | nil) -> result name (cast, unknown, notready, notarget, busy)
+// Lua: SquadCastSpell(player, member, spellId, target | nil) -> result name (cast, unknown, notready, notarget, busy, far, approach,
+// stepin, refused); member: a squad mate or a bot the engine runs (toRequestMember)
 // The check and the cast of a spell typed in party chat: beneficial spells go on the player (or on `target`), attack and
 // debuff spells on the enemy.
 auto squadCastSpell(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 spellId, CLuaBaseEntity* target) -> std::string
 {
-    auto* PChar  = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
-    auto* PTrust = toSquadMate(mate);
-    if (PChar == nullptr || PTrust == nullptr || PTrust->isDead())
+    auto* PChar   = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
+    auto* PMember = toRequestMember(mate);
+    if (PChar == nullptr || PMember == nullptr)
     {
         return "busy";
     }
 
     auto* PNamed = target != nullptr ? dynamic_cast<CBattleEntity*>(target->GetBaseEntity()) : nullptr;
-    return spellResultName(trySquadCast(PChar, PTrust, static_cast<SpellID>(spellId), PNamed));
+    return spellResultName(trySquadCast(PChar, PMember, static_cast<SpellID>(spellId), PNamed));
 }
 
 // Lua: SquadSpellKind(spellId) -> "enemy" | "dead" | "party" | "self" | "" (unknown spell)
@@ -2496,14 +2556,14 @@ auto squadFoesOn(CLuaBaseEntity* mate) -> int32
 // Lua: SquadTryAbility(player, mate, abilityId) -> result name (cast, unknown, notready, notarget, busy)
 auto squadTryAbility(CLuaBaseEntity* player, CLuaBaseEntity* mate, const uint16 abilityId) -> std::string
 {
-    auto* PChar  = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
-    auto* PTrust = toSquadMate(mate);
-    if (PChar == nullptr || PTrust == nullptr || PTrust->isDead())
+    auto* PChar   = player != nullptr ? dynamic_cast<CCharEntity*>(player->GetBaseEntity()) : nullptr;
+    auto* PMember = toRequestMember(mate);
+    if (PChar == nullptr || PMember == nullptr)
     {
         return "busy";
     }
 
-    return spellResultName(trySquadAbility(PChar, PTrust, ability::GetAbility(abilityId)));
+    return spellResultName(trySquadAbility(PChar, PMember, ability::GetAbility(abilityId)));
 }
 
 // Typing a spell or job ability in party chat (optionally "all" or a squad mate's name first) makes squad mates use it.

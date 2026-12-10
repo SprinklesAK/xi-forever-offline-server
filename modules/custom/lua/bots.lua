@@ -888,6 +888,24 @@ xi.bots.stepIn = function(bot, leader)
     end
 end
 
+-- (2026-12-09, unification phase 5a) a party chat request walks it in to its target out of reach (gambits_stepin.cpp Approach,
+-- the squad mates' own walk-in: GAMBIT_APPROACH is the target's id while it walks, GAMBIT_APPROACH_STOP the distance to stop at
+-- in tenths of a yalm, renewed each tick)
+xi.bots.approaching = function(bot)
+    return bot:getLocalVar('GAMBIT_APPROACH') ~= 0 and GetSystemTime() - bot:getLocalVar('GAMBIT_APPROACH_AT') <= 3
+end
+
+-- the walk itself, toward the member of its party the request is for (a Raise on a body, a cure on someone far away)
+xi.bots.approach = function(bot)
+    local id = bot:getLocalVar('GAMBIT_APPROACH')
+    for _, member in pairs(bot:getPartyWithTrusts() or {}) do
+        if member:getID() == id then
+            BotFollow(bot:getID(), member, math.max(1, bot:getLocalVar('GAMBIT_APPROACH_STOP') / 10))
+            return
+        end
+    end
+end
+
 -- (2026-12-06, the user: "are bots dying a lot, and why?") one line per bot death, to count causes: level, job, zone, the
 -- monster and its level, alone / bot party / with a player, party size, whether the gambit engine ran it, the party's HP
 xi.bots.deathLine = function(bot, st)
@@ -1721,7 +1739,7 @@ think = function(bot, token)
             local idleRest = leader:getCharVar('SQUAD_IDLEREST_OFF') ~= 1
             -- (2026-12-07 request matrix) not while it works on a party chat request: each cast took MP, it sat down for it,
             -- and the next cast of the request was refused while it stood up again
-            local onRequest = (st.requestUntil or 0) > os.time()
+            local onRequest = (st.requestUntil or 0) > os.time() or xi.bots.approaching(bot)
             -- (2026-12-09, behaviour library) a Summoner does not sit down with a Blood Pact on its way, as a squad mate
             local pactPending = partyPlay ~= nil and partyPlay.pactPending(bot)
             local wantRest = not camp and not onRequest and not pactPending and
@@ -1784,6 +1802,9 @@ think = function(bot, token)
                         BotHeal(id, false)
                     end
                 end
+            elseif xi.bots.approaching(bot) then
+                st.resting = nil -- (the request stood it up: gambit_char_controller.cpp StartApproach)
+                xi.bots.approach(bot)
             elseif st.resting then
                 -- (sitting: it stays put)
             elseif st.mode == 'follow' and leaderRests and bot:checkDistance(leader) >= 10 then

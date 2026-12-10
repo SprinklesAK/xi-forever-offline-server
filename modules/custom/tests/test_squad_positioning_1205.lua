@@ -41,7 +41,8 @@ check(squadRange(12) == 12 and squadRange(5) == 5 and squadRange(3) == 3, 'D1: B
 check(has(magicSt, 'gambits::reach::SquadSpellRange(m_PSpell->getRange())') and has(magicSt, 'battleutils::PlaysBySquadRules(m_PEntity)'),
     'D1: the cast check uses the squad range for a squad mate only')
 check(has(reachH, 'const float castable = SquadSpellRange(spell->range)'), 'D1: the rules count members out to the same range')
-check(has(trustC, 'ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange())'), 'D1: a chat request walks no further than the squad range')
+-- (2026-12-09, unification phase 5a) the walk in is gambits::stepin::Approach, the same for a squad mate and a bot
+check(has(stepIn, 'ca::Reach(reach::SquadSpellRange(PSpell->getRange())'), 'D1: a chat request walks no further than the squad range')
 
 -- D2 ------------------------------------------------------------------------------------------------------------------
 check(has(reachH, 'constexpr float SquadAreaRadius    = 20.0f;') and has(reachH, 'constexpr float SquadSongReach     = 26.0f;'), 'D2: 20 and 26')

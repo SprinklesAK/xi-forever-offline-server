@@ -23,6 +23,8 @@
 
 #include "common/cbasetypes.h"
 #include "common/timer.h"
+#include "entities/entity_id.h"
+#include "squad_cast_approach.h"
 
 #include <chrono>
 #include <functional>
@@ -104,5 +106,40 @@ private:
     timer::time_point m_Since{};
     bool              m_Casting{ false }; // (Tick's own cast: not held again)
 };
+
+// XI: Forever Offline (2026-12-09, unification phase 5a) what the owner's controller does for the Approach (a squad mate: its path
+// finder; a character: bots.lua walks it, reading GAMBIT_APPROACH)
+struct ApproachMoves
+{
+    std::function<void(CBattleEntity* PTarget, float stopAt)> walkTo;  // one tick of the walk toward the target, to stopAt yalms
+    std::function<void()>                                       stand;   // stop walking (the walk ends, cast or not)
+    std::function<bool()>                                       canMove; // it can walk now (speed above 0, not held in place)
+    std::function<bool(SpellID)>                                ready;   // the spell can be paid for and is off its recast
+    std::function<bool(EntityId, SpellID)>                      cast;    // the cast on the target
+};
+
+// XI: Forever Offline (B9, 2026-11-27; one walk for every member since 2026-12-09, unification phase 5a) a single-target spell
+// asked for in party chat on someone out of its reach (a Raise on a body), out of a fight: the member walks in and casts
+// (squad_cast_approach.h rules), a squad mate and a bot alike. One at a time. The outcome is written for the request waiting on
+// it (squad_cast_approach.h Var*).
+class Approach
+{
+public:
+    // start walking toward `target` to cast `spellid` on it; false when another one is under way
+    auto Start(CBattleEntity* POwner, const EntityId& target, SpellID spellid, timer::time_point now) -> bool;
+
+    // one tick of the walk; everything is checked again before the cast. true while it walks (the rest of the tick waits)
+    auto Tick(CBattleEntity* POwner, const CCharEntity* PLeader, timer::time_point now, const ApproachMoves& moves) -> bool;
+
+    auto Waiting() const -> bool;
+
+private:
+    SpellID           m_Spell{}; // (SpellID::None: no walk)
+    EntityId          m_Target{};
+    timer::time_point m_Since{};
+};
+
+// the outcome for a party chat request waiting on a cast that did not start at once (squad_requests.lua reads these)
+void Report(CBattleEntity* POwner, SpellID spellid, squad::castapproach::State state, squad::castapproach::Why why);
 
 } // namespace gambits::stepin

@@ -88,6 +88,18 @@ public:
     // battleutils::PlaysBySquadRules, a squad mate or an engine-run bot; never the real player (also not under !gambits)
     virtual auto SquadRules() const -> bool = 0;
 
+    // XI: Forever Offline (2026-12-09, unification phase 5a) a party chat request (squad.cpp trySquadCast / trySquadAbility), one
+    // executor for every member that plays by the squad's rules. The cast and the ability as a request asks them: a character
+    // seated to rest stands up for it, as for a "Wake to act" rule
+    virtual auto RequestCast(EntityId target, SpellID spellid) -> bool       = 0;
+    virtual auto RequestAbility(EntityId target, uint16 abilityid) -> bool   = 0;
+    // free to start a request's action now (a character: the player's own checks and the lock after a spell; resting is no hold)
+    virtual auto ReadyForRequest() const -> bool = 0;
+    // the walk in to a request's target out of reach (gambits::stepin::Approach), and the step-in of an area spell under way
+    virtual auto StartApproach(EntityId target, SpellID spellid) -> bool = 0;
+    virtual auto Approaching() const -> bool                             = 0;
+    virtual auto SteppingIn() const -> bool                              = 0;
+
     // called at the start of each engine tick (a character refreshes its spell list and weapon skills here)
     virtual void BeginTick(CGambitsContainer& /* container */)
     {
@@ -111,5 +123,9 @@ constexpr float OutOfPlaceYalms = 3.0f;
 
 // the gambit engine of an entity: a trust's, or a character's while the engine runs it (CGambitCharController); else nullptr
 auto ContainerOf(CBaseEntity* PEntity) -> CGambitsContainer*;
+
+// XI: Forever Offline (2026-12-09, unification phase 5a) the host of a member that plays by the squad's rules (a squad mate, a
+// bot the engine runs: battleutils::PlaysBySquadRules), for a party chat request; else nullptr (the player, a retail trust)
+auto RequestHostOf(CBattleEntity* PMember) -> IGambitsHost*;
 
 } // namespace gambits
