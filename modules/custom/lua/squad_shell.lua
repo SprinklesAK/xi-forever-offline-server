@@ -96,7 +96,7 @@ S.channel = function(player)
 end
 
 local function squadOf(player)
-    local list = GetSquad and GetSquad(player:getID()) or {} -- (mates only) mate personas on your linkshell
+    local list = GetSquad and GetSquad(player:getID()) or {} -- (mates only: mate personas on your linkshell)
     return list or {}
 end
 

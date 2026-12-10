@@ -7,7 +7,7 @@
 -- Features ask this module instead of looking for trusts themselves (GetSquad, squadTrusts, SQUAD_ID scans,
 -- getObjType() == TRUST), so a feature written for squad mates also reaches bots and the player. A feature that is
 -- really for squad mates only (calling, gear, bags, ciphers, mounts ...) keeps its own code with the comment
--- "(mates only)", which the guard test (modules/custom/tests/test_member_layer.lua) accepts.
+-- "(mates only: <why>)", which the guard test (modules/custom/tests/test_member_layer.lua) accepts.
 --
 --   members.records(player)            every member: mates (squad order), then you, then the party's bots by character id
 --   members.find(player, arg)          a member by slot number, mate name, bot name, bot character id, "me" or 99

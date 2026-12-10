@@ -29,8 +29,8 @@ end
 
 local function onMount(player)
     local out = {}
-    for _, trust in ipairs(xi.squad.squadTrusts(player) or {}) do -- (mates only) squad mates wait while you ride
-        local id = trust:getLocalVar('SQUAD_ID') -- (mates only) their mate ids
+    for _, trust in ipairs(xi.squad.squadTrusts(player) or {}) do -- (mates only: squad mates wait while you ride)
+        local id = trust:getLocalVar('SQUAD_ID') -- (mates only: their mate ids)
         if id > 0 and SquadDismissMate(trust) then
             out[id] = true
         end
@@ -42,7 +42,7 @@ local function onMount(player)
 
     -- in their usual order (the "call all" order), so they come back the same way
     local order = {}
-    for _, mate in ipairs(xi.squad.orderedSquad(player, GetSquad(player:getID())) or {}) do -- (mates only) the squad order
+    for _, mate in ipairs(xi.squad.orderedSquad(player, GetSquad(player:getID())) or {}) do -- (mates only: the squad order)
         if out[mate.id] then
             order[#order + 1] = mate.id
         end
@@ -71,7 +71,7 @@ local function onDismount(player)
     player:timer(BACK_AFTER_MS, function(entity)
         local list = {}
         local byId = {}
-        for _, mate in ipairs(GetSquad(entity:getID()) or {}) do -- (mates only) the squad records to call back
+        for _, mate in ipairs(GetSquad(entity:getID()) or {}) do -- (mates only: the squad records to call back)
             byId[mate.id] = mate
         end
 

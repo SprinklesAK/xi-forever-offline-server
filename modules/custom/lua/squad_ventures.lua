@@ -112,7 +112,7 @@ V.look = function(player, squad, dismiss, say)
         local a = away[me .. '#' .. tostring(mate.slot)]
         if a ~= nil then
             for _, member in pairs(player:getPartyWithTrusts()) do
-                if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mate.id then -- (mates only) a squad mate leaves on a venture
+                if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mate.id then -- (mates only: a squad mate leaves on a venture)
                     say(player, string.format('%s heads off on a venture to %s. See you in %s!', mate.name, a.camp,
                         left(a.finish - os.time())))
                     pcall(dismiss, member)

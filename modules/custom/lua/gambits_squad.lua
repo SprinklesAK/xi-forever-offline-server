@@ -2456,7 +2456,7 @@ end
 -- the member is a trust (false when that cannot be told)
 local function isTrustEntity(member)
     local ok, yes = pcall(function()
-        return member:getObjType() == xi.objType.TRUST -- (mates only) tells a trust from a character in the list of others
+        return member:getObjType() == xi.objType.TRUST -- (mates only: tells a trust from a character in the list of others)
     end)
 
     return ok and yes == true

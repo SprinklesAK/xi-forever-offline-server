@@ -702,7 +702,7 @@ end
 -- ---------------------------------------------------------------- who is who
 local function isSquadMate(entity)
     local ok, yes = pcall(function()
-        return entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') > 0 -- (mates only) a mate has no Animator slot
+        return entity:getObjType() == xi.objType.TRUST and entity:getLocalVar('SQUAD_ID') > 0 -- (mates only: a mate has no Animator slot)
     end)
     return ok and yes
 end
@@ -730,7 +730,7 @@ end
 function PU.trustOf(player, mateId)
     local ok, found = pcall(function()
         for _, member in pairs(player:getPartyWithTrusts() or {}) do
-            if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then -- (mates only) the squad's automaton setup
+            if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') == mateId then -- (mates only: the squad's automaton setup)
                 return member
             end
         end
@@ -742,7 +742,7 @@ end
 
 -- the setup of a mate who is out (her squad row is read when the kept setup is too old)
 function PU.recordOut(player, trust)
-    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) the squad's automaton setup
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only: the squad's automaton setup)
     local kept = PU.keptRecord(player, mateId)
     if kept ~= nil then
         return kept
@@ -1069,7 +1069,7 @@ function PU.tick(player, trust)
     -- The setup in force is no longer what this automaton was built from (saved in the launcher, a new Role, an
     -- attachment the squad was given, level 10 reached): it is called again, after the fight when she is fighting.
     local rec = PU.recordOut(player, trust)
-    local builtKey = player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID') -- (mates only) the squad's own automaton loop
+    local builtKey = player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID') -- (mates only: the squad's own automaton loop)
     if PU.kept.built[builtKey] == nil then
         PU.kept.built[builtKey] = rec.built -- (out before this file knew it: taken as it is)
     elseif PU.kept.built[builtKey] ~= rec.built and trust:getLocalVar('SQUAD_PUP_REDO') == 0 and not PU.apply(trust) then
@@ -1143,7 +1143,7 @@ function PU.ruleCall(player, trust, byRule)
     local petId = 69 + (PU.FRAMES[rec.frame].id - 32) -- PETID_HARLEQUINFRAME.. (the map server asks the hook)
     local ok, spawned = pcall(SquadSpawnPet, trust, petId)
     if ok and spawned then
-        PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built -- (mates only) the squad's automaton build
+        PU.kept.built[player:getID() .. ':' .. trust:getLocalVar('SQUAD_ID')] = rec.built -- (mates only: the squad's automaton build)
         trust:setLocalVar('SQUAD_PUP_HAD', 1)
         trust:setLocalVar('SQUAD_PUP_REDO', 0)
         line(player, trust, 'A', 'Activate! Come on out, partner.')
@@ -1442,7 +1442,7 @@ function PU.uiLines(player, mate, trust, withParts, okNote, noteText)
     return out
 end
 
-local function findMate(squad, word) -- (mates only) !squad puppet sets up the squad's automatons
+local function findMate(squad, word) -- (mates only: !squad puppet sets up the squad's automatons)
     if word == nil or word == '' then
         return nil
     end
@@ -1473,7 +1473,7 @@ local function findMate(squad, word) -- (mates only) !squad puppet sets up the s
 end
 
 local function uiCommand(player, squad, slotArg, verb, words)
-    local mate = findMate(squad, tostring(tonumber(slotArg) or '')) -- (mates only) the squad's automatons
+    local mate = findMate(squad, tostring(tonumber(slotArg) or '')) -- (mates only: the squad's automatons)
     if not isPup(mate) then
         note(player, string.format('squadpup:slot|%d', tonumber(slotArg) or 0))
         note(player, 'squadpup:note|bad|That squad mate is not a Puppetmaster.')
@@ -1626,7 +1626,7 @@ function PU.command(player, squad, arg1, arg2, arg3, arg4, arg5, arg6)
         return
     end
 
-    local mate = findMate(squad, arg1) -- (mates only) the squad's automatons
+    local mate = findMate(squad, arg1) -- (mates only: the squad's automatons)
     if mate == nil then
         note(player, string.format('No squad mate "%s". Use the slot number or the name.', tostring(arg1)))
         return

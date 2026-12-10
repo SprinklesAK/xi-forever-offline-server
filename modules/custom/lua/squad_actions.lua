@@ -19,7 +19,7 @@ local function mates(player)
     local out = {}
     local ok, party = pcall(function() return player:getPartyWithTrusts() end)
     for _, e in pairs(ok and party or {}) do
-        if e:getObjType() == xi.objType.TRUST and e:getLocalVar('SQUAD_ID') ~= 0 then -- (mates only) Actions OFF is gone; this only releases squad mates it stopped before
+        if e:getObjType() == xi.objType.TRUST and e:getLocalVar('SQUAD_ID') ~= 0 then -- (mates only: Actions OFF is gone; this only releases squad mates it stopped before)
             out[#out + 1] = e
         end
     end
@@ -75,8 +75,8 @@ local function pass(player)
         local key = off and 1 or 2
         if e:getLocalVar('SQUAD_ACT_SEEN') ~= key then
             e:setLocalVar('SQUAD_ACT_SEEN', key)
-            print(string.format('[actions] %s (slot %d): switches %s (raw %s)', e:getPacketName(), e:getLocalVar('SQUAD_ID'), off and 'ALL OFF -> stopped' or 'not all off -> released', -- (mates only) log of a released mate
-                tostring(player:getCharVar('SQUAD_SW_' .. e:getLocalVar('SQUAD_ID'))))) -- (mates only) log of a released mate
+            print(string.format('[actions] %s (slot %d): switches %s (raw %s)', e:getPacketName(), e:getLocalVar('SQUAD_ID'), off and 'ALL OFF -> stopped' or 'not all off -> released', -- (mates only: log of a released mate)
+                tostring(player:getCharVar('SQUAD_SW_' .. e:getLocalVar('SQUAD_ID'))))) -- (mates only: log of a released mate)
         end
 
         if off or e:getLocalVar('SQUAD_ACT_OFF') == 1 then
@@ -119,7 +119,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
             pass(player)
             local list = {}
             for _, e in ipairs(mates(player)) do
-                if isOff(player, e) then list[#list + 1] = tostring(e:getLocalVar('SQUAD_ID')) end -- (mates only) mates it stopped before
+                if isOff(player, e) then list[#list + 1] = tostring(e:getLocalVar('SQUAD_ID')) end -- (mates only: mates it stopped before)
             end
 
             player:printToPlayer('[actions] off (all four switches off): ' .. (#list > 0 and table.concat(list, ', ') or 'none'))

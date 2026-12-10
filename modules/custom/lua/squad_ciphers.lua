@@ -777,7 +777,7 @@ end
 -----------------------------------
 -- !squad cipher
 -----------------------------------
-local function findMate(squad, word) -- (mates only) a squad mate by slot or name
+local function findMate(squad, word) -- (mates only: a squad mate by slot or name)
     if word == nil or word == '' then
         return nil
     end
@@ -934,7 +934,7 @@ C.command = function(player, squad, arg1, arg2, arg3, arg4, arg5)
         return
     end
 
-    local mate = findMate(squad, arg1) -- (mates only) ciphers are for squad mates
+    local mate = findMate(squad, arg1) -- (mates only: ciphers are for squad mates)
     if mate == nil then
         say(player, string.format('You have no squad mate called %s (name or slot).', tostring(arg1)))
         say(player, 'Use: !squad cipher | !squad cipher all | !squad cipher <mate> | !squad cipher <mate> <name> | !squad cipher <mate> off')

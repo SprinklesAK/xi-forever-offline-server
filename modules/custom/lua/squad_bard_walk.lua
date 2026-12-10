@@ -229,8 +229,8 @@ local function step(player)
     for _, e in pairs(ok and all or {}) do party[#party + 1] = e end
 
     for _, bard in ipairs(party) do
-        if bard:getObjType() == xi.objType.TRUST and bard:getLocalVar('SQUAD_ID') ~= 0 and bard:getMainJob() == BRD then -- (mates only) retired; holds a trust's TRUST_DISTANCE
-            if foe == nil or not bard:isAlive() or bard:getZoneID() ~= player:getZoneID() or bard:getLocalVar('SQUAD_ACT_OFF') == 1 or (tonumber(player:getCharVar('ADDON_OWN_' .. bard:getLocalVar('SQUAD_ID'))) or 0) > 0 then -- SQUAD_GUARD v1 bard_walk_gate (mates only) the trust walk gate
+        if bard:getObjType() == xi.objType.TRUST and bard:getLocalVar('SQUAD_ID') ~= 0 and bard:getMainJob() == BRD then -- (mates only: retired; holds a trust's TRUST_DISTANCE)
+            if foe == nil or not bard:isAlive() or bard:getZoneID() ~= player:getZoneID() or bard:getLocalVar('SQUAD_ACT_OFF') == 1 or (tonumber(player:getCharVar('ADDON_OWN_' .. bard:getLocalVar('SQUAD_ID'))) or 0) > 0 then -- SQUAD_GUARD v1 bard_walk_gate (mates only: the trust walk gate)
                 hold(bard, false)
                 castGate(bard, true)
                 bard:setLocalVar('SQUAD_BW_HAS', 0)
@@ -351,7 +351,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
                 -- (2026-12-04) retired: release any bard still held from before, and say where the bard's place comes from now
                 pcall(function()
                     for _, e in pairs(player:getPartyWithTrusts()) do
-                        if e:getObjType() == xi.objType.TRUST then hold(e, false); castGate(e, true) end -- (mates only) releases a held trust
+                        if e:getObjType() == xi.objType.TRUST then hold(e, false); castGate(e, true) end -- (mates only: releases a held trust)
                     end
                 end)
                 player:printToPlayer('[bard] Bard walk is retired: a squad bard keeps its distance by its Range setting (!squad range) and sings by its Gambits rules.')
@@ -363,7 +363,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
                 player:setCharVar('SQUAD_BARD_WALK', 2)
                 pcall(function()
                     for _, e in pairs(player:getPartyWithTrusts()) do
-                        if e:getObjType() == xi.objType.TRUST then hold(e, false); castGate(e, true) end -- (mates only) releases a held trust
+                        if e:getObjType() == xi.objType.TRUST then hold(e, false); castGate(e, true) end -- (mates only: releases a held trust)
                     end
                 end)
                 player:printToPlayer('[bard] walking off, released')
@@ -372,7 +372,7 @@ if xi ~= nil and xi.module ~= nil and xi.module.registerCommand ~= nil then
                 local v = (where == 'mages' and 1) or (where == 'fighters' and 2) or 0
                 pcall(function()
                     for _, e in pairs(player:getPartyWithTrusts()) do
-                        if e:getObjType() == xi.objType.TRUST and e:getMainJob() == BRD then -- (mates only) a trust bard's walk spot
+                        if e:getObjType() == xi.objType.TRUST and e:getMainJob() == BRD then -- (mates only: a trust bard's walk spot)
                             e:setLocalVar('SQUAD_BW_FORCE', v)
                             e:setLocalVar('SQUAD_BW_HAS', 0)
                         end

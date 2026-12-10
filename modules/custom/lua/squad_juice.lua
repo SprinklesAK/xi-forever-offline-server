@@ -102,7 +102,7 @@ function juice.onTrade(player, owner, trust, offer, say)
         return bags.onTrade(player, owner, trust, offer, info.name, say) -- into the mate's bag
     end
 
-    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only) a trade to a squad mate
+    local mateId = trust:getLocalVar('SQUAD_ID') -- (mates only: a trade to a squad mate)
     local count = math.max(1, tonumber(offer.quantity) or 1)
     if mateId == 0 or not player:delItemAt(offer.itemId, count, xi.inv.INVENTORY, offer.slot) then
         say('failed')
